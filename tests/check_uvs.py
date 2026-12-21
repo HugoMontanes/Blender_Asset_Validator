@@ -232,6 +232,12 @@ out = quads("Outside", [square(1.1, 0.1, 0.2)])
 check("bounds: island past 1 flagged", any("outside 0–1" in m[1] for m in messages(uv_checks.check_uv_layout([out], config(texel_density=0)), "uv_layout")))
 tiling = quads("TilingQuad", [square(1.1, 0.1, 0.2)], bpy.data.materials.new("Brick_Tiling"))
 check("bounds: tiling material exempt", not any("outside" in m[1] for m in messages(uv_checks.check_uv_layout([tiling], config(texel_density=0)), "uv_layout")))
+trim = quads("TrimStrip", [[(0.1, 2.0), (0.9, 2.0), (0.9, 2.1), (0.1, 2.1)]], bpy.data.materials.new("Trim_Metal"))  # squeezed on purpose
+rt = messages(uv_checks.check_uv_layout([trim], CFG), "uv_layout")
+check("trim material: no density or stretch warning, and the INFO says it was left out", not [m for m in rt if m[0] == "WARNING"]
+      and any("tiling/trim" in m[1] for m in rt), str(rt))
+plain = quads("PlainStrip", [[(0.1, 2.0), (0.9, 2.0), (0.9, 2.1), (0.1, 2.1)]], bpy.data.materials.new("M_Metal"))
+check("same strip on a plain material still warns about stretch", any("stretch" in m[1] for m in messages(uv_checks.check_uv_layout([plain], CFG), "uv_layout")))
 udim_mat = bpy.data.materials.new("Udim"); udim_mat.use_nodes = True
 img = bpy.data.images.new("UdimImg", 4, 4, tiled=True); img.tiles.new(1002)
 udim_mat.node_tree.nodes.new("ShaderNodeTexImage").image = img

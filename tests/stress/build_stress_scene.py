@@ -436,8 +436,9 @@ def row_environment(row):
     udim = from_bm("PropUDIM", cube(1.0))
     udim.data.materials.clear()
     udim.data.materials.append(udim_material())
-    for i, d in enumerate(udim.data.uv_layers[0].data):
-        d.uv = (d.uv.x * 0.3 + (i // 4) % 3, d.uv.y * 0.9)  # each face in tile 1001, 1002 or 1003
+    for face in udim.data.polygons:  # a 1 m face is 0.25 of the texture at 512 px/m; two faces per tile, apart, inside it
+        for k, li in enumerate(face.loop_indices):
+            udim.data.uv_layers[0].data[li].uv = (face.index % 3 + 0.1 + 0.25 * ((k + 1) // 2 % 2), 0.1 + 0.45 * (face.index // 3) + 0.25 * (k // 2))
     row.add(udim, "UDIM prop: faces spread over tiles 1001-1003", forbid=["uv_layout", "materials"])
 
     lm = from_bm("LightmapOverlap", cube(1.0))

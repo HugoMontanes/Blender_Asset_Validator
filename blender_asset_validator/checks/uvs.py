@@ -81,27 +81,29 @@ def check_uv_layout(objects: List[bpy.types.Object], config: dict) -> List[Check
         # Inside one texel: a palette / solid-colour mapping, no texture detail for density, stretch or gaps to measure
         solid = ((hi - lo) * size < 1).all(axis=1)
         density = texel_density(stats, size)
+        tiling, udim = _island_kinds(obj, island, cfg.get("tiling_materials", ""))
+        skip = solid | tiling  # a trim/tiling island is squeezed or repeated on purpose: density and stretch don't apply
         results.append(CheckResult(
             severity=Severity.INFO,
             message=(f"'{obj.name}' UV0: {islands} island(s), texel density {median_density(stats, size):.0f} px/m "
                      f"at {size} px" + (f" (target {target:g})" if target else "")
-                     + (f", {solid.sum()} solid-colour (under a pixel)" if solid.any() else "")),
+                     + (f", {solid.sum()} solid-colour (under a pixel)" if solid.any() else "")
+                     + (f", {tiling.sum()} on a tiling/trim material (density and stretch not judged)" if tiling.any() else "")),
             object_name=obj.name,
             check_name="uv_layout",
         ))
         with np.errstate(invalid="ignore"):
-            off = np.flatnonzero(~solid & np.isfinite(density) & (np.abs(density / target - 1) > tolerance)) if target else []
+            off = np.flatnonzero(~skip & np.isfinite(density) & (np.abs(density / target - 1) > tolerance)) if target else []
         if len(off):
             warn(off, f"{len(off)} of {islands} UV island(s) are more than {tolerance:.0%} off the {target:g} px/m "
                       f"texel density ({density[off].min():.0f}–{density[off].max():.0f} px/m)",
                  "Set Texel Density, or scale those islands in the UV Editor")
 
         with np.errstate(invalid="ignore"):
-            stretched = np.flatnonzero(~solid & ((stats["island_area_stretch"] > max_area) | (stats["island_angle_stretch"] > max_angle)))
+            stretched = np.flatnonzero(~skip & ((stats["island_area_stretch"] > max_area) | (stats["island_angle_stretch"] > max_angle)))
         warn(stretched, f"{len(stretched)} UV island(s) stretch past the limit (area {max_area:.0%}, angles {max_angle:g}°)",
              "Seam them where they bend most and unwrap again (Auto Unwrap); Heatmap > UV Stretch shows where")
 
-        tiling, udim = _island_kinds(obj, island, cfg.get("tiling_materials", ""))
         in_square = (lo >= -_EPSILON).all(axis=1) & (hi <= 1 + _EPSILON).all(axis=1)
         in_tile = (lo >= -_EPSILON).all(axis=1) & (np.floor(lo + _EPSILON) == np.floor(hi - _EPSILON)).all(axis=1)
         outside = ~tiling & ~np.where(udim, in_tile, in_square)

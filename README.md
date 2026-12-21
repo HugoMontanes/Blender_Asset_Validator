@@ -20,7 +20,7 @@ By default, each selected asset is exported to its own file, together with its L
 | **Polycount** | Triangle count over the configured budget (default: 50 000) |
 | **Ngons** | Faces with more than 4 vertices |
 | **UVs** | Missing UV maps, overlapping UV0 islands |
-| **UV layout** | UV0 islands off the profile's texel density (px/m at `uv.texture_size`, ±`texel_tolerance`), islands that stretch (area or angles), islands closer than `min_island_gap_px` to another (colours bleed in the mipmaps; measured on the texture's pixel grid), islands outside 0–1 (tiling materials and UDIM tiles allowed). Also reports each object's median texel density |
+| **UV layout** | UV0 islands off the profile's texel density (px/m at `uv.texture_size`, ±`texel_tolerance`), islands that stretch (area or angles), islands closer than `min_island_gap_px` to another (colours bleed in the mipmaps; measured on the texture's pixel grid), islands outside 0–1 (tiling materials and UDIM tiles allowed; tiling islands are not judged on density or stretch). Also reports each object's median texel density |
 | **Lightmap UV** | UV1 (the lightmap channel in Unreal and Unity) with overlapping faces or outside 0–1; a missing UV1 only when `uv.require_lightmap` is set. **Fix** rebuilds UV1 with Lightmap Pack and leaves UV0 alone |
 | **Geometry cleanup** | Degenerate / zero-area faces that should be fixed before export |
 | **Topology** | Edge-flow rules: poles with 6+ edges, 3/5-edge poles on smoothly curved areas (hard corners are fine), sliver triangles, warped quads |
@@ -194,7 +194,7 @@ Key export options:
 
 Topology angles are in degrees: `flat_angle` is the bend still treated as flat (dissolve), `feature_angle` the bend from which an edge counts as a hard edge (pinned, poles allowed), `quad_angle` the tolerance when joining triangles into quads. `min_triangle_quality` is 1 for an equilateral triangle.
 
-UV checks measure UV0 (the first UV map, the one the engine's materials sample) against a `texture_size` px texture: `texel_density` is the target in px per metre (0 = no target; 512 is common for indie/PC, 1024 for AAA), `max_area_stretch` the fraction a face's UV scale may differ from its island's, `max_angle_stretch` the mean corner angle error in degrees. Islands of a material whose name matches `tiling_materials` repeat on purpose: they may leave 0–1 and are left out of the gap check. On a material with a UDIM image, an island only has to stay inside one tile.
+UV checks measure UV0 (the first UV map, the one the engine's materials sample) against a `texture_size` px texture: `texel_density` is the target in px per metre (0 = no target; 512 is common for indie/PC, 1024 for AAA), `max_area_stretch` the fraction a face's UV scale may differ from its island's, `max_angle_stretch` the mean corner angle error in degrees. Islands of a material whose name matches `tiling_materials` repeat on purpose: they may leave 0–1 and are left out of the gap, texel density and stretch checks (an island counts as tiling if any of its faces uses such a material; the name is matched as a substring, so `Trimmed_Armor` matches `trim`). On a material with a UDIM image, an island only has to stay inside one tile.
 
 `hard_surface.require_weighted_normal` makes a missing Weighted Normal modifier an error, for mid-poly projects (bevelled edges shaded by face-weighted normals instead of a baked normal map). Generated LODs are exempt: their normals are baked in.
 

@@ -22,7 +22,7 @@
     "max_angle_stretch": 10.0,
     "min_island_gap_px": 8,
     "tiling_materials": "(?i)(tiling|tileable|trim)",
-    "tiling_materials_description": "Regex on material names whose UVs may leave 0-1 on purpose",
+    "tiling_materials_description": "Regex on material names (a substring match: 'Trimmed' matches 'trim') whose UVs may leave 0-1, skip the gap check, and are not judged on texel density or stretch",
     "require_lightmap": false
   },
   "hard_surface": {
