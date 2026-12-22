@@ -401,13 +401,14 @@ def row_organic(row):
     row.add(from_bm("SculptPoles", lambda bm: bmesh.ops.create_uvsphere(bm, u_segments=64, v_segments=32, radius=0.6, calc_uvs=True), smooth=True),
             "UV sphere: two 64-edge poles on a smooth surface", expect=["topology"])
 
+    # 7 cuts: vertex rows on x=0 and y=0, as a Mirror leaves them; with 6, faces straddle the plane and fold for real
     head = from_bm("CharacterMirroredUV", lambda bm: (bmesh.ops.create_cube(bm, size=1.0),
-                                                       bmesh.ops.subdivide_edges(bm, edges=bm.edges[:], cuts=6, use_grid_fill=True)), smooth=True)
+                                                       bmesh.ops.subdivide_edges(bm, edges=bm.edges[:], cuts=7, use_grid_fill=True)), smooth=True)
     for v in head.data.vertices:
         v.co = v.co.normalized() * 0.5
     mirror_uvs(head)
     row.add(head, "Character-style head with the left half's UVs mirrored on the right (stacked on purpose)",
-            artist_ok=["uvs"], gap="Mirrored/stacked UVs are standard practice; the overlap warning can't tell them from a mistake (UV offset +1 convention)")
+            forbid=["uvs"])
 
 
 def mirror_uvs(obj):
@@ -447,7 +448,8 @@ def row_environment(row):
     row.add(lm, "UV1 copied from a stacked UV0: the lightmap overlaps", expect=["lightmap_uv"])
 
     terrain = plane("Terrain1km", 250, 250, 1000, 1000, z=lambda x, y: 25 * np.sin(x / 90) * np.cos(y / 70))
-    row.add(terrain, "1 km terrain, 125k tris, UVs 0-1: texel density 2 px/m", expect=["polycount", "uv_layout"], tools="auto",
+    row.add(terrain, "1 km terrain, 125k tris, UVs 0-1: texel density 2 px/m, evenly (the INFO line says how far off target)",
+            expect=["polycount"], tools="auto",
             place=False)
     terrain.location = (0, row.y - 600, -30)
 
@@ -534,8 +536,8 @@ def row_foliage(row):
     faces = np.arange(len(co)).reshape(-1, 4)
     uv = np.tile([[0, 0], [1, 0], [1, 1], [0, 1]], (len(faces), 1))
     row.add(from_arrays("GrassCards", co, faces, uv, mat=material("M_Grass_Alpha", (0.3, 0.6, 0.2))),
-            "5,000 crossed-quad grass tufts (20k tris) all sharing one card texture", artist_ok=["uvs"],
-            gap="Foliage cards share UV space on purpose: the overlap warning fires on every foliage asset")
+            "5,000 crossed-quad grass tufts (20k tris) all sharing one card texture (stacked exactly: no overlap)",
+            forbid=["uvs"])
 
     leaf = plane("LeavesTwoSided", 1, 1, 0.4, 0.6, mat=material("M_Leaf_Alpha", (0.25, 0.5, 0.2)))
     verts, faces = [v.co[:] for v in leaf.data.vertices], [list(p.vertices) for p in leaf.data.polygons]

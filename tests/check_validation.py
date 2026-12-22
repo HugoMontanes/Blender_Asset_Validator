@@ -174,6 +174,32 @@ check("UDIM image not reported missing", not any("udim" in t.lower() and "missin
 check("generated image reported as no file on disk (expected)", any("gen" in t and "no file on disk" in t for _, _, t in M))
 check("good cube still clean in mixed run", not any("'GoodCube'" in t for _, s, t in M if s != "INFO"))
 
+# import names get a Fix that brings them to the pattern, and renames what points at them (stress: 939 on a robot)
+from blender_asset_validator.checks import naming
+cfg_names = dict(engine.load_config(), roles={"collision": r"^UCX_(?P<owner>.+?)(_\d+)?$"})
+imported = make_mesh("body_panel.001", cube); imported.data.name = "mesh part-3"
+ucx = make_mesh("UCX_body_panel.001_01", cube); high = make_mesh("body_panel.001_high", cube)
+taken = make_mesh("Body_panel_001", cube)  # the sanitised name is taken: the Fix picks the next free one
+odd = make_mesh("ñandú", cube)  # nothing to sanitise into the pattern: no Fix offered
+res = {(r.object_name, r.severity.value): r for r in naming.check_naming([imported, odd], cfg_names)}
+check("naming: an import name has a Fix", res[("body_panel.001", "ERROR")].fix is not None)
+check("naming: a name it can't sanitise has no Fix", res[("ñandú", "ERROR")].fix is None and odd.name in {o.name for o in bpy.data.objects})
+res[("body_panel.001", "ERROR")].fix()
+check("naming Fix: object renamed to the pattern, the free name", imported.name == "Body_panel_001_2", imported.name)
+check("naming Fix: its collision and high follow", (ucx.name, high.name) == ("UCX_Body_panel_001_2_01", "Body_panel_001_2_high"), f"{ucx.name}, {high.name}")
+fresh = make_mesh("fresh part", cube); fresh.data.name = "fresh part.002"
+fresh_res = naming.check_naming([fresh], cfg_names)
+for r in fresh_res: r.fix()  # what Fix All does: the object's Fix, then its mesh data's in the same pass
+check("naming Fix All: object and mesh data renamed in one pass", (fresh.name, fresh.data.name) == ("Fresh_part",) * 2
+      and len(fresh_res) == 2, f"{fresh.name}, {fresh.data.name}")
+bpy.data.objects.remove(fresh)
+data_res = [r for r in naming.check_naming([imported], cfg_names)]
+check("naming: the mesh data warning has a Fix", len(data_res) == 1 and data_res[0].severity.value == "WARNING" and data_res[0].fix is not None,
+      str([(r.severity.value, r.message) for r in data_res]))
+data_res[0].fix()
+check("naming Fix: the mesh data takes the object's name", imported.data.name == imported.name and not naming.check_naming([imported], cfg_names), imported.data.name)
+for o in (imported, ucx, high, taken, odd): bpy.data.objects.remove(o)
+
 # ngons are counted on what exports: an unapplied Boolean makes them, a Triangulate removes them
 cutter = make_mesh("NgonCutter", lambda bm: bmesh.ops.create_cone(bm, cap_ends=True, segments=32, radius1=0.2, radius2=0.2, depth=2))
 boxed = make_mesh("BoolBox", cube)
@@ -276,6 +302,7 @@ r, files = run_export("unreal", individual=False)
 check("export combined unreal -> 1 fbx", r == {"FINISHED"} and len(files) == 1, f"{r} {files}")
 
 # export gate uses validated objects, not live selection: select only a bad object -> blocked
+bad_name.name = "bad_name"  # Fix All renamed it: an unfixed error again
 r, files = run_export("none", objs=[bad_name])
 check("export blocked when validation errors exist", r == {"CANCELLED"} and not files, f"{r} {files}")
 

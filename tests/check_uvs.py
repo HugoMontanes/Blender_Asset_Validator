@@ -157,8 +157,9 @@ td.scale = (2, 2, 2); bpy.context.view_layer.update()
 stats = uvs.uv_stats(td, td.data.uv_layers[0])
 check("texel density follows object scale (2x -> 256)", abs(uvs.texel_density(stats, 2048)[0] - 256) < 1e-3)
 r = uv_checks.check_uv_layout([td], CFG)
-check("texel density off target: warning with the range", any("off the 512 px/m" in m[1] and "256–256" in m[1] for m in messages(r, "uv_layout")),
-      str(messages(r, "uv_layout")))
+# every real asset was off the 512 default (stress): a whole object off target is the INFO line, not a warning
+check("texel density off target, evenly: no warning, the INFO line says how far", not [m for m in messages(r, "uv_layout") if m[0] == "WARNING"]
+      and any(m[0] == "INFO" and "50% under" in m[1] for m in messages(r, "uv_layout")), str(messages(r, "uv_layout")))
 bpy.context.scene.unit_settings.scale_length = 0.5
 check("texel density follows scene units", abs(uvs.texel_density(uvs.uv_stats(td, td.data.uv_layers[0]), 2048)[0] - 512) < 1e-3)
 bpy.context.scene.unit_settings.scale_length = 1.0
@@ -168,6 +169,33 @@ check("texel density 0 = no target: no density warning", not any("texel density 
 mixed = quads("Mixed", [square(0.0, 0.0, 0.25), square(0.5, 0.5, 0.5)])  # 512 and 1024 px/m
 check("median density weighs by area (two 1 m² islands -> the lower middle)",
       abs(uvs.median_density(uvs.uv_stats(mixed, mixed.data.uv_layers[0]), 2048) - 512) < 1e-3)
+for cfg_td in (CFG, config(texel_density=0)):  # uneven inside the object: warned, with or without a target
+    r = messages(uv_checks.check_uv_layout([mixed], cfg_td), "uv_layout")
+    check(f"texel density uneven in the object (target {cfg_td['uv']['texel_density']}): the odd island warned with its range",
+          any(m[0] == "WARNING" and "1 of 2" in m[1] and "own 512 px/m" in m[1] and "1024–1024" in m[1] for m in r), str(r))
+
+def overlaps(o): return [x.message for x in uv_checks.check_uvs([o], CFG) if "overlapping" in x.message]
+cards = quads("Cards", [square(0.1, 0.1, 0.5)] * 3 + [square(0.1, 0.1, 0.5)[::-1]])  # foliage cards, one mirrored
+check("stacked UVs: islands exactly on top of each other (cards, a mirror) aren't an overlap", not overlaps(cards), str(overlaps(cards)))
+r = messages(uv_checks.check_uv_layout([cards], CFG), "uv_layout")
+check("stacked UVs: the INFO counts them, no gap warning between copies",
+      any(m[0] == "INFO" and "3 face(s) stacked" in m[1] for m in r) and not [m for m in r if m[0] == "WARNING"], str(r))
+fold_mesh = bpy.data.meshes.new("Fold")  # two welded quads, the right one's UVs mirrored onto the left: one folded island
+fold_mesh.from_pydata([(0, 0, 0), (1, 0, 0), (2, 0, 0), (0, 1, 0), (1, 1, 0), (2, 1, 0)], [], [(0, 1, 4, 3), (1, 2, 5, 4)])
+fold_mesh.uv_layers.new().data.foreach_set("uv", [0.1, 0.1, 0.5, 0.1, 0.5, 0.9, 0.1, 0.9, 0.5, 0.1, 0.1, 0.1, 0.1, 0.9, 0.5, 0.9])
+fold = link("Fold", fold_mesh)
+check("stacked UVs: a mirror folded onto itself (one island) isn't an overlap", not overlaps(fold), str(overlaps(fold)))
+bm = bmesh.new(); bmesh.ops.create_cube(bm, size=1.0); uvl = bm.loops.layers.uv.new("UVMap")
+for f in bm.faces:  # UV > Reset: every face of one welded piece on the whole square
+    for loop, uv in zip(f.loops, ((0, 0), (1, 0), (1, 1), (0, 1))):
+        loop[uvl].uv = uv
+reset_mesh = bpy.data.meshes.new("ResetUVs"); bm.to_mesh(reset_mesh); bm.free()
+reset = link("ResetUVs", reset_mesh)
+check("stacked UVs: Reset UVs (same piece, every face its own island) still warns", overlaps(reset), "no warning")
+half = quads("HalfOver", [square(0.1, 0.1, 0.5), square(0.3, 0.3, 0.5)])
+check("stacked UVs: a partial overlap still warns", overlaps(half), "no warning")
+stack_on_other = quads("StackOnOther", [square(0.1, 0.1, 0.5)] * 2 + [square(0.3, 0.3, 0.5)])
+check("stacked UVs: a stack partly over another island still warns", overlaps(stack_on_other), "no warning")
 
 palette = quads("Palette", [square(0.5, 0.5, 0.0001), square(0.5001, 0.5, 0.0001), square(0.1, 0.1, 0.25)])  # two islands in one texel
 r = messages(uv_checks.check_uv_layout([palette], CFG), "uv_layout")
@@ -236,6 +264,13 @@ trim = quads("TrimStrip", [[(0.1, 2.0), (0.9, 2.0), (0.9, 2.1), (0.1, 2.1)]], bp
 rt = messages(uv_checks.check_uv_layout([trim], CFG), "uv_layout")
 check("trim material: no density or stretch warning, and the INFO says it was left out", not [m for m in rt if m[0] == "WARNING"]
       and any("tiling/trim" in m[1] for m in rt), str(rt))
+walls = quads("MostlyTiling", [square(0.1 + 0.1 * i, 0.1, 0.05) for i in range(3)] + [square(0.5, 0.5, 0.25)],
+              bpy.data.materials.new("Brick_Tiling"))  # 3 tiling walls at ~100 px/m, one unique door at 512
+walls.data.materials.append(bpy.data.materials.new("M_Door"))
+walls.data.polygons[3].material_index = 1
+rw = messages(uv_checks.check_uv_layout([walls], CFG), "uv_layout")
+check("object's own density leaves tiling islands out: the unique door at 512 isn't off it",
+      not [m for m in rw if m[0] == "WARNING"] and any("density 512 px/m" in m[1] for m in rw), str(rw))
 plain = quads("PlainStrip", [[(0.1, 2.0), (0.9, 2.0), (0.9, 2.1), (0.1, 2.1)]], bpy.data.materials.new("M_Metal"))
 check("same strip on a plain material still warns about stretch", any("stretch" in m[1] for m in messages(uv_checks.check_uv_layout([plain], CFG), "uv_layout")))
 udim_mat = bpy.data.materials.new("Udim"); udim_mat.use_nodes = True

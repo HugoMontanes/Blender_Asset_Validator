@@ -1,3 +1,4 @@
+import math
 import re
 from functools import partial
 from typing import List
@@ -9,7 +10,8 @@ from ..core.mesh_utils import read_array, select_in_edit_mode
 from ..core.registry import register_check
 from ..core.result import CheckResult, Severity
 from ..operations.uvs import (
-    crowded_islands, generate_lightmap_uv, island_bounds, median_density, texel_density, uv_overlap, uv_stats,
+    crowded_islands, generate_lightmap_uv, island_bounds, median_density, stacked_copies, texel_density, uv_overlap,
+    uv_stats,
 )
 
 _EPSILON = 1e-4  # UVs this far past a 0–1 or UDIM tile edge still count as on it
@@ -34,7 +36,7 @@ def check_uvs(objects: List[bpy.types.Object], config: dict) -> List[CheckResult
             ))
             continue
 
-        if uv_overlap(mesh, mesh.uv_layers[0]):  # UV0: what the engine's materials sample
+        if uv_overlap(mesh, mesh.uv_layers[0], stacked_ok=True):  # UV0: what the engine's materials sample
             results.append(CheckResult(
                 severity=Severity.WARNING,
                 message=f"'{obj.name}' has overlapping UVs",
@@ -83,21 +85,29 @@ def check_uv_layout(objects: List[bpy.types.Object], config: dict) -> List[Check
         density = texel_density(stats, size)
         tiling, udim = _island_kinds(obj, island, cfg.get("tiling_materials", ""))
         skip = solid | tiling  # a trim/tiling island is squeezed or repeated on purpose: density and stretch don't apply
+        median = median_density(stats, size, skip)
+        copies = stacked_copies(mesh, layer)
+        stacked = np.bincount(island, weights=~copies, minlength=islands) == 0  # every face of the island is a copy
+        # Off the target evenly is a choice the profile can make (every real asset in the stress test was off
+        # 512): the INFO line says it. Islands off the object's own density are textures that don't match: warned
+        far = target and math.isfinite(median) and abs(median / target - 1) > tolerance
         results.append(CheckResult(
             severity=Severity.INFO,
-            message=(f"'{obj.name}' UV0: {islands} island(s), texel density {median_density(stats, size):.0f} px/m "
-                     f"at {size} px" + (f" (target {target:g})" if target else "")
+            message=(f"'{obj.name}' UV0: {islands} island(s), texel density {median:.0f} px/m at {size} px"
+                     + (f" (target {target:g}" + (f": {abs(median / target - 1):.0%} {'under' if median < target else 'over'} it, "
+                                                   "Set Texel Density sets it)" if far else ")") if target else "")
                      + (f", {solid.sum()} solid-colour (under a pixel)" if solid.any() else "")
+                     + (f", {copies.sum()} face(s) stacked exactly on others (sharing their texels)" if copies.any() else "")
                      + (f", {tiling.sum()} on a tiling/trim material (density and stretch not judged)" if tiling.any() else "")),
             object_name=obj.name,
             check_name="uv_layout",
         ))
         with np.errstate(invalid="ignore"):
-            off = np.flatnonzero(~skip & np.isfinite(density) & (np.abs(density / target - 1) > tolerance)) if target else []
+            off = np.flatnonzero(~skip & np.isfinite(density) & (np.abs(density / median - 1) > tolerance)) if math.isfinite(median) else []
         if len(off):
-            warn(off, f"{len(off)} of {islands} UV island(s) are more than {tolerance:.0%} off the {target:g} px/m "
+            warn(off, f"{len(off)} of {islands} UV island(s) are more than {tolerance:.0%} off the object's own {median:.0f} px/m "
                       f"texel density ({density[off].min():.0f}–{density[off].max():.0f} px/m)",
-                 "Set Texel Density, or scale those islands in the UV Editor")
+                 "Scale those islands in the UV Editor, or Set Texel Density on the whole object")
 
         with np.errstate(invalid="ignore"):
             stretched = np.flatnonzero(~skip & ((stats["island_area_stretch"] > max_area) | (stats["island_angle_stretch"] > max_angle)))
@@ -108,7 +118,7 @@ def check_uv_layout(objects: List[bpy.types.Object], config: dict) -> List[Check
         in_tile = (lo >= -_EPSILON).all(axis=1) & (np.floor(lo + _EPSILON) == np.floor(hi - _EPSILON)).all(axis=1)
         outside = ~tiling & ~np.where(udim, in_tile, in_square)
         # An island off the texture shares no pixels with the others: it gets the 0–1 warning, not a gap one
-        crowded = crowded_islands(mesh, layer, island, size, gap, skip=tiling | outside | solid)
+        crowded = crowded_islands(mesh, layer, island, size, gap, skip=tiling | outside | solid | stacked)
         warn(crowded, f"{len(crowded)} UV island(s) closer than {gap:g} px to another at {size} px: "
                       "their colours bleed into each other in the mipmaps",
              "Pack Islands with a bigger margin")

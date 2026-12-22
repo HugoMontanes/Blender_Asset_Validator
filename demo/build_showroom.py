@@ -94,11 +94,22 @@ def then(fill, edit):
     return run
 
 
-def same_uvs(bm):
+def shifted_uvs(bm):
+    """Every face on a square shifted a little from the last: they overlap without lying exactly on each
+    other (exact stacks, like foliage cards, are allowed)."""
     layer = bm.loops.layers.uv.active
-    for f in bm.faces:
-        for loop, uv in zip(f.loops, ((0, 0), (1, 0), (1, 1), (0, 1))):
-            loop[layer].uv = uv
+    for i, f in enumerate(bm.faces):
+        for loop, (u, v) in zip(f.loops, ((0, 0), (1, 0), (1, 1), (0, 1))):
+            loop[layer].uv = (0.1 + 0.05 * i + 0.4 * u, 0.1 + 0.05 * i + 0.4 * v)
+
+
+def uneven_texels(bm):  # each face its own UV cell, the top one 5x smaller: one asset, two texel densities
+    layer = bm.loops.layers.uv.active
+    for i, f in enumerate(bm.faces):
+        size = 0.04 if f.normal.z > 0.5 else 0.2
+        ox, oy = (i % 3) * 0.3 + 0.05, (i // 3) * 0.3 + 0.05
+        for loop, (u, v) in zip(f.loops, ((0, 0), (1, 0), (1, 1), (0, 1))):
+            loop[layer].uv = (ox + u * size, oy + v * size)
 
 
 def collapse_some(bm):
@@ -130,7 +141,7 @@ def build_checks(row):
         (mesh("RockOverBudget", lambda bm: bmesh.ops.create_icosphere(bm, subdivisions=7, radius=0.6, calc_uvs=True), m, smooth=True),
          "polycount", "82k tris, budget 50k"),
         (mesh("SignNoMaterial", grid(2)), "materials", "No material"),
-        (mesh("BoxOverlappingUVs", then(cube(), same_uvs), m), "uvs", "Overlapping UVs"),
+        (mesh("BoxOverlappingUVs", then(cube(), shifted_uvs), m), "uvs", "Overlapping UVs"),
         (mesh("TileWarpedQuads", then(grid(6), lambda bm: [setattr(v.co, "z", 0.12 * (i % 2 * 2 - 1)) for i, v in enumerate(bm.verts)]), m),
          "topology", "Warped quads"),
         (mesh("LampHardEdges", then(cylinder(24), lambda bm: [setattr(e, "smooth", False) for e in list(bm.edges)[::5]]), m, smooth=True),
@@ -139,15 +150,15 @@ def build_checks(row):
          "topology", "24-edge poles"),
         (mesh("WallDuplicateFaces", grid(3), m), "mesh_data", "Duplicate faces"),
         (mesh("crate legacy.001", cube(), m), "naming", "Not PascalCase"),
-        (mesh("CrateTinyTexels", cube(0.2), m), "uv_layout", "Off the texel density"),
+        (mesh("CrateUnevenTexels", then(cube(), uneven_texels), m), "uv_layout", "Uneven texel density"),
         (mesh("UCX_Missing_01", cube(1.1)), "collisions", "UCX of a missing mesh"),
         (mesh("Antenna_high", cylinder(32, depth=1.2, radius=0.08), m, smooth=True), "bake_pairs", "High-poly with no low"),
         (mesh("CrateClean", cube(), m), None, "Reference: no errors"),
     ]
-    wall = stations[11][0].data  # the same faces again, flipped: what Blender's validate calls duplicates
+    wall = stations[11][0].data  # half its faces again: what Blender's validate calls duplicates
     verts, faces = [v.co[:] for v in wall.vertices], [list(p.vertices) for p in wall.polygons]
     wall.clear_geometry()
-    wall.from_pydata(verts, [], faces + [f[::-1] for f in faces[::2]])
+    wall.from_pydata(verts, [], faces + faces[::2])
     for obj, _, caption in stations:
         row.add(obj, caption)
     stations[4][0].scale, stations[4][0].rotation_euler = (1.6, 1.0, 0.6), (0, 0, math.radians(30))

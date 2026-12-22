@@ -134,11 +134,13 @@ def texel_density(stats: dict, texture_size: int) -> np.ndarray:
         return np.sqrt(stats["island_uv_area"] / stats["island_area"]) * texture_size
 
 
-def median_density(stats: dict, texture_size: int) -> float:
+def median_density(stats: dict, texture_size: int, skip: np.ndarray = None) -> float:
     """The texel density most of the surface has: the islands' median weighted by 3D
-    area, leaving out islands under a pixel (solid-colour mappings, collapsed UVs)."""
+    area, leaving out islands under a pixel (solid-colour mappings, collapsed UVs) and `skip`."""
     density = texel_density(stats, texture_size)
     known = np.isfinite(density) & (stats["island_area"] > 0) & (stats["island_uv_area"] * texture_size ** 2 >= 1)
+    if skip is not None:
+        known &= ~skip
     if not known.any():
         return math.nan
     order = np.argsort(density[known])
@@ -198,15 +200,51 @@ def crowded_islands(mesh: bpy.types.Mesh, layer, island: np.ndarray, size: int, 
     return np.unique(np.concatenate([who[1:][shared], who[:-1][shared]]))
 
 
-def uv_overlap(mesh: bpy.types.Mesh, layer) -> bool:
+def uv_overlap(mesh: bpy.types.Mesh, layer, stacked_ok: bool = False) -> bool:
     """Not BVHTree.overlap: its tri-tri test treats coplanar triangles (every UV
-    triangle at z=0) as never intersecting."""
+    triangle at z=0) as never intersecting. `stacked_ok`: faces lying exactly on
+    another (foliage cards, mirrored halves) share their texels on purpose."""
     mesh.calc_loop_triangles()
     tris = read_array(layer.data, "uv", 2, np.float64)[read_array(mesh.loop_triangles, "loops", 3, np.int64)]
+    if stacked_ok:
+        tris = tris[~stacked_copies(mesh, layer)[read_array(mesh.loop_triangles, "polygon_index", dtype=np.int64)]]
     tris = tris[np.isfinite(tris).all(axis=(1, 2))]  # one NaN UV would put every triangle in one grid cell: O(T²)
     center = tris.mean(axis=1, keepdims=True)
     # Shrink toward the centroid so neighbours touching along an edge/vertex don't count
     return _any_triangles_overlap(center + (tris - center) * (1.0 - _UV_SHRINK))
+
+
+def stacked_copies(mesh: bpy.types.Mesh, layer) -> np.ndarray:
+    """Per polygon: its UV corners are an earlier face's (whatever the winding) on another loose piece (cards)
+    or in the same UV island (a mirror folded onto itself). The same piece in another island is UV > Reset:
+    not a copy. The first of each stack stays, to be tested against the rest."""
+    copies = np.zeros(len(mesh.polygons), bool)
+    a = _snap(read_array(layer.data, "uv", 2, np.float64))
+    if not len(a):
+        return copies
+    loop_start = read_array(mesh.polygons, "loop_start", dtype=np.int64)
+    # Order-free hash per face; only faces sharing one get the exact test (a collision costs time, never a wrong answer)
+    h = (a[:, 0] * 0x5851F42D4C957F2D) ^ (a[:, 1] * 0x14057B7EF767814F)
+    key = np.add.reduceat(h ^ (h >> 29), loop_start)
+    _, inverse, count = np.unique(key, return_inverse=True, return_counts=True)
+    maybe = np.flatnonzero(count[inverse.ravel()] > 1)
+    if not len(maybe):
+        return copies
+    loop_total = read_array(mesh.polygons, "loop_total", dtype=np.int64)[maybe]
+    face = np.repeat(maybe, loop_total)
+    corners = a[np.repeat(loop_start[maybe] - np.cumsum(loop_total) + loop_total, loop_total) + np.arange(len(face))]
+    order = np.lexsort((corners[:, 1], corners[:, 0], face))
+    first = {}
+    pairs = np.array([(p, q) for p, c in zip(maybe.tolist(), np.split(corners[order], np.cumsum(loop_total)[:-1]))
+                      if (q := first.setdefault(c.tobytes(), p)) != p], np.int64).reshape(-1, 2)
+    if not len(pairs):
+        return copies
+    edges = read_array(mesh.edges, "vertices", 2, np.int64)
+    piece = _components(len(mesh.vertices), edges[:, 0], edges[:, 1])[read_array(mesh.loops, "vertex_index", dtype=np.int64)[loop_start]]
+    island = face_islands(mesh, layer)
+    p, q = pairs.T
+    copies[p] = (piece[q] != piece[p]) | (island[q] == island[p])
+    return copies
 
 
 def _any_triangles_overlap(tris: np.ndarray) -> bool:

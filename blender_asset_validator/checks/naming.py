@@ -1,11 +1,12 @@
 import re
+from functools import partial
 from typing import List
 
 import bpy
 
 from ..core.registry import register_check
 from ..core.result import CheckResult, Severity
-from ..core.roles import collision_owner, high_owner, role
+from ..core.roles import bake_base, collision_owner, collisions_of, high_owner, highs_of, renamed_collision, role
 
 
 @register_check
@@ -16,6 +17,7 @@ def check_naming(objects: List[bpy.types.Object], config: dict) -> List[CheckRes
     compiled = re.compile(pattern)
 
     for obj in objects:
+        name = obj.name if compiled.match(obj.name) else _sanitized(obj.name)
         if not compiled.match(obj.name):
             results.append(CheckResult(
                 severity=Severity.ERROR,
@@ -23,6 +25,7 @@ def check_naming(objects: List[bpy.types.Object], config: dict) -> List[CheckRes
                 object_name=obj.name,
                 fix_hint=f"Rename to match: {description}",
                 check_name="naming",
+                fix=partial(_rename_object, obj, name, config) if compiled.match(name) else None,
             ))
 
         if obj.data and not compiled.match(obj.data.name):
@@ -32,9 +35,43 @@ def check_naming(objects: List[bpy.types.Object], config: dict) -> List[CheckRes
                 object_name=obj.name,
                 fix_hint=f"Rename mesh data to match: {description}",
                 check_name="naming",
+                fix=partial(_rename_data, obj, compiled) if compiled.match(name) else None,
             ))
 
     return results
+
+
+def _sanitized(name: str) -> str:
+    """An import name brought to the default pattern: body_panel.001 -> Body_panel_001. Only separators
+    change: other characters stay, so the pattern refuses the name rather than losing letters."""
+    name = re.sub(r"[\s.\-]+", "_", name).strip("_")
+    return name[:1].upper() + name[1:]
+
+
+def _free(name: str, taken) -> str:
+    candidate, n = name, 2
+    while candidate in taken:
+        candidate, n = f"{name}_{n}", n + 1
+    return candidate
+
+
+def _rename_object(obj, name: str, config: dict) -> str:
+    """The collisions and highs named after obj follow it, or they'd lose their asset."""
+    old, old_base = obj.name, bake_base(obj, config)
+    followers = [(c, None) for c in collisions_of(obj, config)] + [(h, old_base) for h in highs_of(obj, config)]
+    obj.name = _free(name, bpy.data.objects)
+    for other, base in followers:
+        other.name = (bake_base(obj, config) + other.name[len(base):] if base is not None
+                      else renamed_collision(other, obj.name, config))
+    return f"renamed '{old}' to '{obj.name}'" + (f" and {len(followers)} object(s) named after it" if followers else "")
+
+
+def _rename_data(obj, compiled) -> str:
+    """After obj's own Fix in the same Fix All, it takes the new name; else the one that Fix would give."""
+    old = obj.data.name
+    name = obj.name if compiled.match(obj.name) else _sanitized(obj.name)
+    obj.data.name = _free(name, {m.name for m in bpy.data.meshes if m != obj.data})
+    return f"renamed mesh data '{old}' to '{obj.data.name}'"
 
 
 @register_check(roles=("collision",))
