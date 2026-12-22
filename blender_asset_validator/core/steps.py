@@ -9,8 +9,8 @@ APPROVED = "asset_validator_approved"  # object property: indices of the steps a
 STEPS = [
     ("Object setup", "Applied transforms, names, collisions, high-poly pairs, materials and textures",
      {"check_transforms", "check_naming", "check_collisions", "check_bake_pairs", "check_materials"}),
-    ("Mesh integrity", "Flipped normals, loose and non-manifold geometry, zero-area faces",
-     {"check_normals", "check_manifold", "check_degenerate_faces"}),
+    ("Mesh integrity", "Flipped normals, loose and non-manifold geometry, zero-area faces, and what unapplied modifiers export",
+     {"check_normals", "check_manifold", "check_degenerate_faces", "check_modifiers"}),
     ("Topology", "Ngons, warped quads, poles and slivers. Clean Topology / Retopologize live here",
      {"check_ngons", "check_quad_planarity", "check_topology"}),
     ("Shading & UVs", "Hard edges off UV seams, GPU vertex cost, mid-poly Weighted Normal, UV overlaps, texel density, stretch, gaps, lightmap UV",

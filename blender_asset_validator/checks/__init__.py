@@ -1,1 +1,1 @@
-from . import naming, transforms, geometry, integrity, topology, shading, uvs, materials
+from . import naming, transforms, geometry, integrity, topology, shading, uvs, materials, modifiers

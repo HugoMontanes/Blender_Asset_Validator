@@ -231,6 +231,8 @@ def _build_export_kwargs(export_cfg):
         "axis_forward": export_cfg.get("axis_forward", "-Z"),
         "axis_up": export_cfg.get("axis_up", "Y"),
         "use_mesh_modifiers": export_cfg.get("use_mesh_modifiers", True),
+        # The viewport modifiers, what the checks evaluate and glTF writes; the FBX default is the render settings
+        "use_mesh_modifiers_render": export_cfg.get("use_mesh_modifiers_render", False),
         "mesh_smooth_type": export_cfg.get("mesh_smooth_type", "OFF"),
         "use_tspace": export_cfg.get("use_tspace", False),
         "use_armature_deform_only": export_cfg.get("use_armature_deform_only", False),

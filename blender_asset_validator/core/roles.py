@@ -1,7 +1,7 @@
 """What each object is to the target engine, from the name patterns of the
 engine profile (config "roles"): an asset, a generated LOD, a collision mesh,
-a socket or a high-poly bake source (config "bake"). Checks run per role, and
-an asset is exported with its parts."""
+a socket, a high-poly bake source (config "bake") or a Boolean cutter. Checks
+run per role, and an asset is exported with its parts."""
 import re
 from typing import List, Optional
 
@@ -39,7 +39,23 @@ def role(obj: bpy.types.Object, config: dict) -> str:
     pattern = config.get("roles", {}).get("socket")
     if obj.type == "EMPTY" and pattern and re.match(pattern, obj.name):
         return "socket"
+    if obj.type == "MESH" and is_cutter(obj):
+        return "cutter"
     return "asset"
+
+
+def is_cutter(obj: bpy.types.Object) -> bool:
+    """The operand of an enabled Boolean in this scene (its object or in its collection): a tool, not the asset.
+    ponytail: only objects shown as wire/bounds or hidden from render are looked up (as Bool Tool leaves
+    them), so role() stays linear; a solid, rendered cutter counts as an asset. Upgrade: one scan per validation."""
+    if obj.display_type not in ("WIRE", "BOUNDS") and not obj.hide_render:
+        return False
+    for other in bpy.context.scene.objects:
+        for m in getattr(other, "modifiers", ()):
+            if m.type == "BOOLEAN" and m.show_viewport and other is not obj and (
+                    m.object == obj if m.operand_type == "OBJECT" else m.collection and obj.name in m.collection.all_objects):
+                return True
+    return False
 
 
 def collision_owner(obj: bpy.types.Object, config: dict) -> Optional[str]:

@@ -192,12 +192,12 @@ def row_budget(row):
     sub.modifiers.new("Subdivision", "SUBSURF").levels = 6  # 6 faces * 4^6 = 24,576 quads... x2 tris = 49k
     sub.modifiers["Subdivision"].render_levels = 7
     row.add(sub, "Cube + Subdivision 6 viewport / 7 render, unapplied: 49k tris in the viewport, 196k on render",
-            forbid=["polycount"], gap="Polycount reads the viewport level; an exporter or baker reading render levels gets 4x the triangles")
+            forbid=["polycount"], gap="Polycount and the add-on's export use the viewport level; another exporter or a baker reading render levels gets 4x")
 
     ground = plane("GrassScatter", 20, 20, 4, 4)
     ground.modifiers.new("Scatter", "NODES").node_group = scatter_group()
     row.add(ground, "800 tris of mesh data + a Geometry Nodes scatter of 6,000 realized pebbles (~480k tris)",
-            expect=["polycount"], gap="Checks that read obj.data (ngons, normals, UVs...) never see the scattered pebbles")
+            expect=["polycount", "modifiers"])  # the pebbles have no material
 
 
 def scatter_group():
@@ -228,7 +228,7 @@ def row_modifiers(row):
     m = half.modifiers.new("Mirror", "MIRROR")
     m.use_clip, m.use_mirror_merge = False, False
     row.add(half, "Half a cylinder + Mirror without Merge: the exported mesh is open down the middle",
-            gap="No check sees the open seam or the doubled centre vertices the Mirror leaves (they read obj.data)")
+            gap="No check finds the doubled centre vertices the Mirror leaves, not even on the exported mesh")
 
     cutter = from_bm("BooleanCutter", cyl(32, 2.0, 0.3), mat=None)
     cutter.display_type = "WIRE"
@@ -237,13 +237,12 @@ def row_modifiers(row):
     b.object, b.operation = cutter, "DIFFERENCE"
     cutter.parent = boxed
     row.add(boxed, "Cube with an unapplied Boolean: the export has a 32-gon and slivers, obj.data is a clean cube",
-            expect=["ngons"], extra=[cutter], select=["BooleanUnapplied", "BooleanCutter"], on="BooleanUnapplied",
-            gap="Cutter objects get validated and exported as assets; ngon/sliver checks read the cube, not the boolean result")
+            expect=["ngons", "modifiers"], extra=[cutter], select=["BooleanUnapplied", "BooleanCutter"], on="BooleanUnapplied")
 
     solid = plane("SolidifyZero", 4, 4, 1, 1)
     solid.modifiers.new("Solidify", "SOLIDIFY").thickness = 0.0
     row.add(solid, "Solidify with thickness 0: two coincident shells in the export (z-fighting, zero-volume)",
-            gap="Coincident shells / z-fighting isn't detected (phase 4 lists it)")
+            expect=["modifiers"], gap="The shells show as their degenerate rim; z-fighting itself isn't detected (phase 4)")
 
     plank = from_bm("ArrayOverlap", cube(1.0))
     plank.data.transform(np.diag([1.0, 0.2, 0.05, 1.0]).tolist())
@@ -269,7 +268,7 @@ def row_modifiers(row):
 
     skinned = skinned_arm()
     row.add(skinned[0], "Arm skinned to a bent armature: the export is the posed mesh", extra=skinned[1:],
-            select=[skinned[0].name], gap="LODs bake the pose and drop the Armature (known, phase 5); nothing warns at validation")
+            select=[skinned[0].name], forbid=["modifiers"], gap="LODs bake the pose and drop the Armature (known, phase 5); nothing warns at validation")
 
     disp = plane("DisplaceUnapplied", 40, 40, 2, 2)
     tex = bpy.data.textures.new("StressClouds", "CLOUDS")
@@ -277,7 +276,7 @@ def row_modifiers(row):
     d = disp.modifiers.new("Displace", "DISPLACE")
     d.texture, d.strength = tex, 1.2
     row.add(disp, "Flat grid + strong Displace: the export folds over itself, obj.data is flat",
-            gap="Folded/self-intersecting evaluated geometry isn't detected; the topology checks read the flat grid")
+            expect=["modifiers"], gap="The fold shows as warped quads and stretch; self-intersection itself isn't detected")
 
 
 def skinned_arm():
@@ -317,7 +316,7 @@ def row_hard_surface(row, config):
     hard_surface.prep_mesh(golden, config, math.radians(30), bevel=True)
     hard_surface.add_modifiers(golden, 2)
     row.add(golden, "The add-on's own Prep + Bevel 2 + Weighted Normal output: an artist expects it to pass clean",
-            forbid=["*error", "uvs", "uv_layout", "shading", "topology", "ngons"])
+            forbid=["*error", "uvs", "uv_layout", "shading", "topology", "ngons", "modifiers"])
 
     panel = from_bm("BooleanPanel", cube(1.0))
     cutter = from_bm("PanelCutter", lambda bm: [bmesh.ops.translate(bm, vec=(x, y, 0), verts=bmesh.ops.create_cone(

@@ -216,6 +216,71 @@ check("ngons: Prep + Bevel's own planar ngons not flagged", "BevelCrate" not in 
 check("ngons: the Bevel is back on", all(m.show_viewport for m in crate.modifiers), str([m.show_viewport for m in crate.modifiers]))
 for o in (cutter, boxed, tri_ng, crate): bpy.data.objects.remove(o)
 
+# The mesh checks also run on what exports: a modifier's damage is reported, what obj.data already shows isn't again
+from blender_asset_validator.core import roles
+from blender_asset_validator.core.result import Severity
+cfg = engine.load_config()
+mod_res = lambda o: [r for r in engine.run_validation(cfg, [o]) if r.check_name == "modifiers"]
+shell = make_mesh("ZeroShell", lambda bm: bmesh.ops.create_grid(bm, x_segments=3, y_segments=3, size=1.0)); unwrap_cube_uv(shell)
+shell.modifiers.new("Solidify", "SOLIDIFY").thickness = 0.0
+r = mod_res(shell)
+check("modifiers: a Solidify of thickness 0 exports degenerate faces, named with the modifier, no Fix",
+      any("degenerate" in x.message and "Solidify" in x.message and x.severity == Severity.ERROR and x.fix is None for x in r),
+      str([(x.severity.value, x.message) for x in r]))
+def cube_and_sliver(bm):
+    cube(bm)
+    bm.faces.new([bm.verts.new((x, 2, 0)) for x in (0, 1, 2, 3)])  # collinear: a degenerate face
+row = make_mesh("ArrayRow", cube_and_sliver); unwrap_cube_uv(row)
+row.modifiers.new("Array", "ARRAY").count = 3  # 3 times the sliver obj.data already reports: nothing new
+check("modifiers: an Array repeating what obj.data shows adds nothing",
+      any("degenerate" in m for _, _, m in [(r.check_name, 0, r.message) for r in engine.run_validation(cfg, [row])])
+      and not mod_res(row), str([x.message for x in mod_res(row)]))
+def grid_and_sliver(bm):
+    bmesh.ops.create_grid(bm, x_segments=3, y_segments=3, size=1.0)
+    bm.faces.new([bm.verts.new((x, 3, 0)) for x in (0, 1, 2, 3)])
+thin = make_mesh("SliverShell", grid_and_sliver); unwrap_cube_uv(thin)
+thin.modifiers.new("Solidify", "SOLIDIFY").thickness = 0.0  # obj.data has 1 degenerate face, the export many more
+check("modifiers: a kind obj.data already has still counts when the modifier adds more",
+      any("degenerate" in x.message for x in mod_res(thin)), str([x.message for x in mod_res(thin)]))
+linked = make_mesh("ObjectMaterial", cube, mat=False); unwrap_cube_uv(linked)
+linked.data.materials.append(None)
+linked.material_slots[0].link, linked.material_slots[0].material = "OBJECT", bpy.data.materials.new("OnObject")
+linked.modifiers.new("Mirror", "MIRROR")
+check("modifiers: a material linked to the object is no empty slot", not [x for x in mod_res(linked) if "slot" in x.message],
+      str([x.message for x in mod_res(linked)]))
+from blender_asset_validator.operators.export import _build_export_kwargs
+check("export: FBX writes the viewport modifiers, what the checks evaluate", _build_export_kwargs({})["use_mesh_modifiers_render"] is False)
+for o in (thin, linked): bpy.data.objects.remove(o)
+crate = make_mesh("PrepCrate", lambda bm: (cube(bm), bmesh.ops.inset_individual(bm, faces=bm.faces[:], thickness=0.08, depth=-0.03)))
+hard_surface.prep_mesh(crate, cfg, math.radians(30), bevel=True); hard_surface.add_modifiers(crate, 2)
+check("modifiers: Prep's own Bevel + Weighted Normal output isn't judged", not mod_res(crate), str([x.message for x in mod_res(crate)]))
+check("modifiers: the Bevel is back on", all(m.show_viewport for m in crate.modifiers))
+check("modifiers: the temporary mesh is gone", not [m for m in bpy.data.meshes if m.users == 0 and m.name.startswith("ZeroShell")],
+      str([m.name for m in bpy.data.meshes if m.users == 0]))
+rig = bpy.data.objects.new("FlipRig", bpy.data.armatures.new("FlipRig")); bpy.context.scene.collection.objects.link(rig)
+bpy.context.view_layer.objects.active = rig; bpy.ops.object.mode_set(mode="EDIT")
+bone = rig.data.edit_bones.new("Bone"); bone.head, bone.tail = (0, 0, 0), (0, 0, 1)
+bpy.ops.object.mode_set(mode="OBJECT")
+rig.pose.bones["Bone"].scale = (-1, 1, 1)  # the pose turns the mesh inside out; the export is the rest mesh
+skinned = make_mesh("SkinnedBox", cube); unwrap_cube_uv(skinned)
+skinned.vertex_groups.new(name="Bone").add(list(range(len(skinned.data.vertices))), 1.0, "REPLACE")
+skinned.modifiers.new("Armature", "ARMATURE").object = rig
+check("modifiers: an Armature's pose isn't judged", not mod_res(skinned), str([x.message for x in mod_res(skinned)]))
+for o in (skinned, rig): bpy.data.objects.remove(o)
+knife = make_mesh("KnifeCutter", lambda bm: bmesh.ops.create_cone(bm, cap_ends=True, segments=16, radius1=0.2, radius2=0.2, depth=2))
+knife.display_type = "WIRE"
+cut = make_mesh("CutBox", cube); unwrap_cube_uv(cut)
+cut.modifiers.new("Boolean", "BOOLEAN").object = knife
+check("cutter: a hidden Boolean operand is a cutter, the cut mesh an asset",
+      roles.role(knife, cfg) == "cutter" and roles.role(cut, cfg) == "asset", f"{roles.role(knife, cfg)} {roles.role(cut, cfg)}")
+check("cutter: not validated", not [r for r in engine.run_validation(cfg, [knife, cut]) if r.object_name == "KnifeCutter"])
+gang = bpy.data.collections.new("Cutters"); gang.objects.link(knife)
+cut.modifiers["Boolean"].operand_type, cut.modifiers["Boolean"].collection = "COLLECTION", gang
+check("cutter: in a Boolean's collection operand too", roles.role(knife, cfg) == "cutter", roles.role(knife, cfg))
+cut.modifiers["Boolean"].show_viewport = False
+check("cutter: a switched-off Boolean cuts nothing, its operand is an asset", roles.role(knife, cfg) == "asset", roles.role(knife, cfg))
+for o in (shell, row, crate, knife, cut): bpy.data.objects.remove(o)
+
 # ---------- 3. Fix All ----------
 AV.validate()
 r = AV.fix_all()

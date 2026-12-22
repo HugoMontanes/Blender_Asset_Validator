@@ -30,6 +30,7 @@ By default, each selected asset is exported to its own file, together with its L
 | **Collisions** | Collision meshes named after a mesh that doesn't exist (they'd be left out) |
 | **Bake pairs** | High-poly meshes (`_high`) with no low-poly to bake onto: a typo, or an asset whose name happens to end in the suffix (it would be left out of the checks and the export) |
 | **Materials** | Empty material slots, Image Texture nodes with no image or missing file |
+| **Modifiers** | The mesh checks (degenerate faces, normals, manifold, materials, topology, UVs, lightmap UV) run again on what an object with unapplied modifiers exports, and report only what its own mesh doesn't show: a Solidify of 0 that makes degenerate faces, a Boolean's empty slot and collapsed UVs, a Displace's warped quads. Bevel, Triangulate and Weighted Normal (Prep's and bake's own) and the Armature (its rest mesh exports with the skin) stay off. No **Fix**: adjust the modifier, or apply it and use the check's Fix |
 
 Each failed check shows the offending object, a description of the problem, and a fix hint; many have **Fix** and **Show** (opens Edit Mode with the culprits selected). A warning that is fine for this asset can be **accepted** with the checkbox next to it: the reason is stored on the object and the report lists it as accepted. Errors can't be accepted.
 
@@ -95,6 +96,8 @@ Hard Surface Prep and Auto Unwrap show their progress in the status bar, and **E
 ### Baking
 
 High-poly meshes pair with their low-poly asset by name, the way Substance Painter's *match by mesh name* does it (case-sensitive): `Chair` or `Chair_low` bakes from `Chair_high`, `Chair_high_bolts`, `Chair_high.001`... (`bake.low_suffix` / `bake.high_suffix`). High meshes skip every check (one with no low gets a *Bake pairs* warning), are never exported to the engine, and Prep, the UV tools and Generate LODs leave them alone. Retopologize still works on them: that's how a low is made from a sculpt.
+
+A Boolean's cutter (the object of a Boolean modifier, or one in its collection) is a tool, not part of the asset: it skips every check, isn't exported, and Prep, the UV tools, Bake and Generate LODs leave it alone (Clean Topology, Retopologize and the heatmaps work on any selected mesh, as with highs). Only objects shown as Wire or Bounds, or hidden from render (as Bool Tool leaves them), are recognised; a solid, rendered cutter counts as an asset.
 
 - **Make SubD High** makes `<name>_high` from each selected asset, hidden, for a bake when there is no sculpt: a copy with its own mesh and the low's modifiers (minus Triangulate and Weighted Normal), a Subdivision modifier last (*Levels*, 2) and a crease (*Crease*, 0.9) on the low's sharp edges, or on its bevel-weighted ones after Prep with Bevel, or on the edges bent past `topology.feature_angle` if it has neither. Crease 1 keeps those edges hard (and sharp); below 1 they round, and the rounding is as wide as the faces next to the edge, whatever the value: a one-face-per-side box curves all over. Its line says how far the high strays from the low, and how many faces aren't quads (SubD pinches around triangles and ngons). A `_high` that exists already is left as it is.
 - **Bake Normals** bakes a tangent-space normal map from each selected asset's high meshes into its UV0 with Cycles, and saves it as `<name>_N.png` (Non-Color, `uv.texture_size`) in `bake.path` (`//bakes/`). The cage and the ray distance are measured, not guessed: the high's vertices are measured against the low's surface, the cage extrusion covers the farthest point outside it and the rays reach the deepest point inside (plus a 10% margin). The green channel follows the Engine (`bake.normal_g`: DirectX `NEG_Y` for Unreal, OpenGL `POS_Y` otherwise), and the padding is half of `uv.min_island_gap_px`, so the paddings of two islands meet in the middle of the gap. One image per low, shared by all its materials; baking again overwrites it (`Chair` and `Chair_low` would share `Chair_N`: the *Bake pairs* check warns, and only one of them is baked). The scene's own Bake panel settings (a cage object, the channel signs, the margin type) aren't used, and neither are the highs' materials: like Painter and Marmoset, it bakes their geometry, so a Normal Map node in a high's material doesn't end up in the map. A low Blender refuses to bake (disabled for rendering, say) gets its reason on its line and the others go on. A high that isn't on top of its low (half its vertices farther than 10% of the low's size, e.g. a low laid beside it) is refused instead of baked through a cage metres thick. Bake onto a clean UV0: islands that overlap (the *UVs* check) share their texels.
@@ -256,7 +259,7 @@ blender_asset_validator/
 |-- core/
 |   |-- registry.py          # @register_check decorator
 |   |-- engine.py            # Loads config and runs checks
-|   |-- roles.py             # asset / LOD / collision / socket / high, from the name patterns
+|   |-- roles.py             # asset / LOD / collision / socket / high / cutter
 |   |-- steps.py             # Guided steps and per-object approvals
 |   |-- waivers.py           # Accepted warnings
 |   |-- result.py            # CheckResult dataclass + Severity enum
@@ -269,7 +272,8 @@ blender_asset_validator/
 |   |-- topology.py          # Edge-flow rules (poles, slivers, warped quads)
 |   |-- shading.py           # Hard edges off seams, GPU vertex cost, mid-poly Weighted Normal
 |   |-- uvs.py               # UV overlap, texel density, stretch, gaps, 0-1, lightmap UV
-|   `-- materials.py
+|   |-- materials.py
+|   `-- modifiers.py         # the mesh checks again on what unapplied modifiers export
 |-- operations/
 |   |-- bake.py              # Measured cage and ray distances, normal map bake, Triangulate
 |   |-- cleanup.py           # Fixers

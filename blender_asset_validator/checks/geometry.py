@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 from functools import partial
 from typing import List
 
@@ -55,18 +56,25 @@ def check_ngons(objects: List[bpy.types.Object], config: dict) -> List[CheckResu
 def _exported_ngons(obj) -> int:
     """Ngons of what exports (a Boolean adds them, a Triangulate removes them), Bevels left out: a bevel
     ending on an unbevelled edge leaves planar ngons, and Prep's own Bevel does that on most hard surface."""
-    bevels = [m for m in obj.modifiers if m.type == "BEVEL" and m.show_viewport]
-    for m in bevels:
-        m.show_viewport = False
-    try:
+    with modifiers_off(obj, ("BEVEL",)):
         evaluated = obj.evaluated_get(bpy.context.evaluated_depsgraph_get())
         mesh = evaluated.to_mesh()
         try:
             return int((read_array(mesh.polygons, "loop_total", dtype=np.int32) > 4).sum())
         finally:
             evaluated.to_mesh_clear()
+
+
+@contextmanager
+def modifiers_off(obj, types: tuple):
+    """obj's active modifiers of `types` switched off in the viewport while the block evaluates it."""
+    off = [m for m in obj.modifiers if m.type in types and m.show_viewport]
+    for m in off:
+        m.show_viewport = False
+    try:
+        yield
     finally:
-        for m in bevels:
+        for m in off:
             m.show_viewport = True
 
 
