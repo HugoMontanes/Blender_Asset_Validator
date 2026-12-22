@@ -1,3 +1,4 @@
+import math
 from typing import List
 
 import bmesh
@@ -9,7 +10,7 @@ from mathutils.bvhtree import BVHTree
 from ..core.mesh_utils import bake_mesh, read_array, scene_depsgraph, to_world
 from ..core.roles import LOD_LEVEL as _LEVEL, LOD_MARKER as _MARKER, LOD_SLOT, LOD_SOURCE as _SOURCE, is_lod
 from ..core.steps import APPROVED
-from .cleanup import delete_loose, fix_normals
+from .cleanup import delete_loose, fix_degenerate_faces, fix_normals
 from .topology import Surface, topology_settings, transfer_normals, clean_bmesh, feature_verts
 
 _PROTECT_GROUP = "AssetValidator_LOD_Protect"
@@ -92,6 +93,11 @@ def _lods_of_one(obj, base, levels, settings, clean, max_deviation, work, made) 
     created = []
     mesh = base
     source_tris = _tri_count(base)
+    if not source_tris:
+        bpy.data.meshes.remove(base)
+        return [f"Skipped '{obj.name}': no faces to make LODs of"]
+    if obj.type == "MESH" and obj.data.shape_keys:
+        created.append(f"'{obj.name}' has shape keys: its LODs are baked in the current shape, without them")
     smooth = any(p.use_smooth for p in base.polygons)
     surface = Surface(base) if clean else None
     base_shape = _shape(base, obj.matrix_world)
@@ -176,7 +182,9 @@ def _reduce(mesh: bpy.types.Mesh, target_tris: int, normals_source, surface, cle
             bm.to_mesh(tmp.data)
             bm.free()
 
-        # Collapse leaves loose edges and odd flipped faces behind, and those would block the export
+        # The evaluated source can bring zero-area faces (a Solidify of thickness 0), and the
+        # collapse loose edges and odd flipped faces: all of them would block the export
+        fix_degenerate_faces(tmp, {})
         delete_loose(tmp, {})
         tmp.data.validate(clean_customdata=False)  # and faces stacked on the same vertices (1,182 on a papercraft robot)
         fix_normals(tmp, {})
@@ -200,7 +208,9 @@ def _shape(mesh: bpy.types.Mesh, matrix):
     co = to_world(read_array(mesh.vertices, "co", 3, np.float64), matrix)
     tris = read_array(mesh.loop_triangles, "vertices", 3, np.int32)
     tree = BVHTree.FromPolygons(co.tolist(), tris.tolist())
-    return co[::-(-len(co) // _MAX_SAMPLES)], tree, float(np.linalg.norm(np.ptp(co, axis=0))) or 1.0
+    co = co[np.isfinite(co).all(axis=1)]  # a NaN vertex or transform has no distance to measure
+    diagonal = float(np.linalg.norm(np.ptp(co, axis=0))) if len(co) else 0.0
+    return co[::-(-len(co) // _MAX_SAMPLES) or 1], tree, diagonal or 1.0
 
 
 def _stray(base, lod) -> float:
@@ -211,7 +221,10 @@ def _stray(base, lod) -> float:
         return 100.0
 
     def far(points, tree):
-        return float(np.percentile([(Vector(p) - tree.find_nearest(p)[0]).length for p in points.tolist()], 99))
+        nearest = (tree.find_nearest(p)[0] for p in points.tolist())  # None, or NaN: NaN triangles in the tree
+        d = [(Vector(p) - q).length for p, q in zip(points.tolist(), nearest) if q is not None]
+        d = [x for x in d if math.isfinite(x)]
+        return float(np.percentile(d, 99)) if d else 0.0
 
     return max(far(base[0], lod[1]), far(lod[0], base[1])) / base[2] * 100
 

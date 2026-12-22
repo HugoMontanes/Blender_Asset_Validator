@@ -26,12 +26,15 @@ class ASSET_VALIDATOR_OT_generate_lods(ObjectModeOnly, bpy.types.Operator):
         created = generate_lods(objects, config)
         print("\n".join(created))
 
-        strayed = [lod.name for obj in objects for lod in lods_of(obj) if STRAY in lod]
+        lods = [lod for obj in objects for lod in lods_of(obj)]
+        strayed = [lod.name for lod in lods if STRAY in lod]
+        notes = [line for line in created if not line.startswith("Generated")]  # skipped meshes, lost shape keys
         if strayed:
-            self.report({"WARNING"}, f"Generated {len(created)} LOD object(s); these stray from their source past "
-                        f"lod.max_deviation, give them a higher ratio: {', '.join(strayed)}")
-        elif created:
-            self.report({"INFO"}, f"Generated {len(created)} LOD object(s)")
+            notes.append(f"These stray from their source past lod.max_deviation, give them a higher ratio: {', '.join(strayed)}")
+        if notes:
+            self.report({"WARNING"}, " ".join([f"Generated {len(lods)} LOD object(s)."] + notes))
+        elif lods:
+            self.report({"INFO"}, f"Generated {len(lods)} LOD object(s)")
         else:
             self.report({"WARNING"}, "No LOD levels configured (config/default.json 'lod.levels')")
 

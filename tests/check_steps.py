@@ -121,7 +121,7 @@ try:
             if "warped" in x.message: say(f"   {name}: {x.fix()}")
         dup = len(o.data.polygons) - len({frozenset(p.vertices) for p in o.data.polygons})
         check(f"planarity: fix on {name} leaves no duplicate face, nor a hole",
-              not dup and len(o.data.polygons) == faces and not engine._invalid_mesh(o.data), f"{len(o.data.polygons)} faces, {dup} duplicate")
+              not dup and len(o.data.polygons) == faces and not engine.invalid_mesh(o.data), f"{len(o.data.polygons)} faces, {dup} duplicate")
 
     # ---------- shading ----------
     def sharp_cube(bm):

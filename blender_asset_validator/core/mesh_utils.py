@@ -48,11 +48,59 @@ def scene_depsgraph(scene: bpy.types.Scene):
         return bpy.context.evaluated_depsgraph_get()
 
 
+def repair_mesh(mesh: bpy.types.Mesh) -> bool:
+    """Blender's Mesh.validate, after giving the back face of a two-sided card its own vertices:
+    validate takes a face reversed on the same vertices for a duplicate and deletes it."""
+    if not invalid_mesh(mesh):  # the split walks every face in Python: only on the rare invalid mesh
+        return False
+    _split_back_faces(mesh)
+    mesh.validate(clean_customdata=False)
+    return True
+
+
+def invalid_mesh(mesh: bpy.types.Mesh) -> bool:
+    """Blender's own Mesh.validate finds something to repair, measured on a copy. A stale edit-mode
+    selection index made bmesh.from_mesh crash Blender in every check that reads the mesh."""
+    copy = mesh.copy()
+    try:
+        return copy.validate(clean_customdata=False)
+    finally:
+        bpy.data.meshes.remove(copy)
+
+
+def _split_back_faces(mesh: bpy.types.Mesh) -> None:
+    starts = read_array(mesh.polygons, "loop_start", dtype=np.int32)
+    totals = read_array(mesh.polygons, "loop_total", dtype=np.int32)
+    corners = read_array(mesh.loops, "vertex_index", dtype=np.int32)
+    windings, back = {}, []
+    for start, total in zip(starts.tolist(), totals.tolist()):
+        face = corners[start:start + total].tolist()
+        seen = windings.setdefault(tuple(sorted(face)), [])
+        k = face.index(min(face))
+        face = tuple(face[k:] + face[:k])  # the same face whatever corner it starts on
+        reverse = (face[0],) + face[:0:-1]
+        if reverse in seen and face not in seen:  # one back face per front: a second copy is a duplicate
+            back.extend(range(start, start + total))
+        seen.append(face)
+    if not back:
+        return
+    back = np.array(back)
+    old = np.unique(corners[back])
+    co = read_array(mesh.vertices, "co", 3)
+    first = len(mesh.vertices)
+    # shortcut: the new vertices get their position only, no vertex groups or attributes; copy them if a rigged card needs it
+    mesh.vertices.add(len(old))
+    mesh.vertices.foreach_set("co", np.concatenate([co, co[old]]).ravel())
+    corners[back] = first + np.searchsorted(old, corners[back])
+    mesh.loops.foreach_set("vertex_index", corners)
+    mesh.update(calc_edges=True)
+
+
 def repair_invalid(objects, operator=None) -> list:
     """Blender's own Mesh.validate on each mesh, once per mesh; the names it had to repair, also reported
     through `operator`. Tools run it first: a real asset's stale edit-mode selection made every
     bmesh.from_mesh (and Edit Mode) crash Blender."""
-    names = [obj.name for obj in {o.data: o for o in objects if o.type == "MESH"}.values() if obj.data.validate(clean_customdata=False)]
+    names = [obj.name for obj in {o.data: o for o in objects if o.type == "MESH"}.values() if repair_mesh(obj.data)]
     if names and operator is not None:
         operator.report({"WARNING"}, f"Repaired invalid mesh data first: {', '.join(names)}")
     return names

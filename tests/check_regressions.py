@@ -369,6 +369,46 @@ try:
     check("one file, an Unreal LOD group in the parent's place: warned", warned([body, part], unreal_one_file) == ["Part"])
     check("no hierarchy warning on the part's LODs", not warned(lod_ops.lods_of(part), CFG))
 
+    # stress test, tools that broke: polycount Fix on 5M tris stuck at the 0.01 ratio floor (52,428 > 50,000)
+    from blender_asset_validator.operations import decimate
+    r = decimate._decimate_ratio(5_242_880, 50_000)
+    check("polycount Fix gets 5M tris under 50k", 5_242_880 * r <= 50_000, f"ratio {r}")
+    # a collinear quad the degenerate Fix deletes leaves no loose vertices or edges behind (stress CollinearQuad)
+    bm = bmesh.new(); bmesh.ops.create_cube(bm, size=1.0)
+    bm.faces.new([bm.verts.new((x, 3, 0)) for x in (0, 1, 2, 3)]); line = mk("LineQuad", bm)
+    cleanup.fix_degenerate_faces(line, CFG)
+    loose = (len(line.data.vertices), len(line.data.edges), len(line.data.polygons))
+    check("degenerate Fix: a deleted collinear quad leaves nothing loose", loose == (8, 12, 6), str(loose))
+    # LODs bake the evaluated mesh: a Solidify of thickness 0 leaves zero-area rims, which blocked the export
+    bm = bmesh.new(); bmesh.ops.create_grid(bm, x_segments=4, y_segments=4, size=2.0); shell = mk("ZeroShell", bm)
+    shell.modifiers.new("Solidify", "SOLIDIFY").thickness = 0.0
+    lod_ops.generate_lods([shell], CFG)
+    degen = {o.name: sum(p.area <= 1e-10 for p in o.data.polygons) for o in lod_ops.lods_of(shell)}
+    check("LODs of a zero-thickness Solidify: no degenerate faces", len(degen) == 3 and not any(degen.values()), str(degen))
+    # a NaN vertex (or a NaN in the transform) made the LOD deviation crash Generate LODs (stress NaNVertex)
+    bm = bmesh.new(); bmesh.ops.create_uvsphere(bm, u_segments=16, v_segments=8, radius=1.0)
+    bm.verts.ensure_lookup_table(); bm.verts[5].co.x = float("nan"); nan_obj = mk("NaNPoint", bm)
+    try:
+        lod_ops.generate_lods([nan_obj], CFG); crashed = ""
+    except Exception as e:
+        crashed = repr(e)
+    check("LODs of a mesh with a NaN vertex don't crash", not crashed and len(lod_ops.lods_of(nan_obj)) == 3, crashed)
+    nan_obj.location.x = float("nan")
+    try:
+        lod_ops.generate_lods([nan_obj], CFG); crashed = ""
+    except Exception as e:
+        crashed = repr(e)
+    check("LODs of an object with a NaN location don't crash", not crashed and len(lod_ops.lods_of(nan_obj)) == 3, crashed)
+    # an empty mesh gets no LODs, and the line says why
+    empty = bpy.data.objects.new("NoFaces", bpy.data.meshes.new("NoFaces")); bpy.context.scene.collection.objects.link(empty)
+    lines = lod_ops.generate_lods([empty], CFG)
+    check("LODs: an empty mesh gets none, and says so", not lod_ops.lods_of(empty) and any("no faces" in l for l in lines), str(lines))
+    # shape keys don't survive the bake: the line says so instead of dropping them quietly
+    bm = bmesh.new(); bmesh.ops.create_uvsphere(bm, u_segments=16, v_segments=8, radius=1.0); keyed = mk("Keyed", bm)
+    keyed.shape_key_add(name="Basis"); keyed.shape_key_add(name="Squash")
+    lines = lod_ops.generate_lods([keyed], CFG)
+    check("LODs: losing the shape keys is said", any("shape key" in l for l in lines), str(lines))
+
     bav.unregister()
     say("DONE")
 except Exception:

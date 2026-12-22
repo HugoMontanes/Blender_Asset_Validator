@@ -19,8 +19,8 @@ def asset_meshes(objects, config):
 
 
 def _meshes(objects, config):
-    """One asset object per mesh: linked duplicates share their UVs."""
-    return list({obj.data: obj for obj in asset_meshes(objects, config)}.values())
+    """One asset object per mesh with faces: linked duplicates share their UVs."""
+    return list({obj.data: obj for obj in asset_meshes(objects, config) if obj.data.polygons}.values())
 
 
 class ASSET_VALIDATOR_OT_set_texel_density(ObjectModeOnly, bpy.types.Operator):

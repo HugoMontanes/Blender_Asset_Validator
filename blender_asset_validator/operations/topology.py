@@ -231,6 +231,8 @@ def retopologize_steps(obj: bpy.types.Object, ratio: float, symmetry: bool, merg
         notes.append(f"capped at {_MAX_QUADS:,} quads per part")
     if degenerate:
         notes.append(degenerate)
+    if obj.data.shape_keys:
+        notes.append("no shape keys: it's built from the current shape")
     return new, ", ".join(notes)
 
 

@@ -306,7 +306,7 @@ check("validate with nothing selected cancelled", r == {"CANCELLED"}, str(r))
 # A real asset's stale edit-mode selection made bmesh.from_mesh crash Blender (ROADMAP); the API can't
 # write one, so duplicate faces, which Blender's validate repairs too, stand in for it here
 dup_mesh = bpy.data.meshes.new("DupFaces")
-dup_mesh.from_pydata([(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0)], [], [(0, 1, 2, 3), (3, 2, 1, 0)])
+dup_mesh.from_pydata([(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0)], [], [(0, 1, 2, 3), (1, 2, 3, 0)])
 dup = bpy.data.objects.new("DupFaces", dup_mesh); bpy.context.scene.collection.objects.link(dup)
 dup_mesh.materials.append(bpy.data.materials.new("DupMat"))
 plain = make_mesh("PlainNeighbour", cube)
@@ -324,12 +324,25 @@ check("invalid mesh data: Fix repairs it and its checks run again",
 bm = bmesh.new(); bmesh.ops.create_cube(bm, size=1.0)
 verts, faces = [v.co[:] for v in bm.verts], [[v.index for v in f.verts] for f in bm.faces]; bm.free()
 broken_mesh = bpy.data.meshes.new("DupFlipped")
-broken_mesh.from_pydata(verts, [], [faces[0][::-1]] + faces[1:] + [faces[2][::-1]])
+broken_mesh.from_pydata(verts, [], [faces[0][::-1]] + faces[1:] + [faces[2]])
 broken_mesh.materials.append(bpy.data.materials.new("DupFlippedMat"))
 broken = bpy.data.objects.new("DupFlipped", broken_mesh); bpy.context.scene.collection.objects.link(broken)
 select(broken); AV.validate(); AV.fix_all()
 left = [(r.check_name, r.message[:50]) for r in results() if r.object_name == "DupFlipped" and r.fix is not None]
 check("Fix All also applies the fixes a mesh_data repair uncovers", not left, str(left))
+# A two-sided card stores its back face on the same vertices, reversed: validate() deleted it (stress
+# LeavesTwoSided). The repair gives it its own vertices instead, as an engine needs for its normals
+leaf_mesh = bpy.data.meshes.new("Leaf")
+leaf_mesh.from_pydata([(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0)], [], [(0, 1, 2, 3), (3, 2, 1, 0), (0, 1, 2, 3)])
+leaf_mesh.uv_layers.new(name="UVMap")
+leaf = bpy.data.objects.new("Leaf", leaf_mesh); bpy.context.scene.collection.objects.link(leaf)
+mesh_utils_mod = __import__("blender_asset_validator.core.mesh_utils", fromlist=["x"])
+check("two-sided card: repaired", mesh_utils_mod.repair_invalid([leaf]) == ["Leaf"])
+normals = sorted(round(p.normal.z) for p in leaf_mesh.polygons)
+check("two-sided card: both sides kept, the copy of the front dropped", normals == [-1, 1], str(normals))
+check("two-sided card: each side on its own vertices", len(leaf_mesh.vertices) == 8 and not leaf_mesh.copy().validate(clean_customdata=False),
+      f"{len(leaf_mesh.vertices)} vertices")
+check("two-sided card: UVs kept on both sides", len(leaf_mesh.uv_layers) == 1 and len(leaf_mesh.uv_layers[0].data) == 8)
 # Every tool repairs first: bmesh drops duplicate faces on its own, so a spy, not the mesh, tells here
 from blender_asset_validator.core import mesh_utils
 from blender_asset_validator.operators import uvs as op_uvs, topology as op_topo, lod as op_lod, hard_surface as op_hs

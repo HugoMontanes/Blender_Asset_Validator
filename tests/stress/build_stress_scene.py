@@ -141,7 +141,7 @@ class Row:
     def place(self, obj, width=None, depth=None):
         bpy.context.view_layer.update()
         dims = obj.dimensions
-        w = width if width is not None else max(dims.x, 0.2)
+        w = width if width is not None else (dims.x if dims.x > 0.2 else 0.2)  # max(nan, 0.2) is nan: NaNVertex moved every later case to x = nan
         self.x += w / 2
         obj.location.x += self.x
         obj.location.y += self.y
@@ -265,7 +265,7 @@ def row_modifiers(row):
     for p in sk.data:
         p.co.z *= 0.5
     row.add(keys, "Rock with shape keys: do LODs / Clean Topology / Retopologize / Fix keep them?",
-            gap="Tools may drop shape keys without saying so")
+            gap="LODs say they drop the shape keys and Clean Topology keeps them; Retopologize drops them without saying so")
 
     skinned = skinned_arm()
     row.add(skinned[0], "Arm skinned to a bent armature: the export is the posed mesh", extra=skinned[1:],
@@ -544,7 +544,7 @@ def row_foliage(row):
     leaf.data.uv_layers.new(name="UVMap")
     row.add(leaf, "Leaf card duplicated and flipped for two-sided shading (a classic foliage trick)",
             expect=["mesh_data"], artist_ok=["mesh_data"],
-            gap="Fix (Blender's validate) deletes the back face: the leaf goes one-sided with no warning")
+            gap="")  # the repair gives the back face its own vertices (it used to delete it)
 
     trunk = from_bm("TreeJoined", cyl(10, 3.0, 0.15), mat=material("M_Bark", (0.35, 0.25, 0.15)))
     trunk.data.materials.append(material("M_Leaf_Alpha"))

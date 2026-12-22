@@ -18,6 +18,8 @@ def fix_degenerate_faces(obj: bpy.types.Object, config: dict) -> Optional[str]:
     area_epsilon = config.get("geometry", {}).get("degenerate_face_area_epsilon", 1e-10)
     mesh = obj.data
     before = len(mesh.polygons)
+    if not (read_array(mesh.polygons, "area") <= area_epsilon).any():  # the check's measure: nothing to fix, no bmesh round trip
+        return None
 
     bm = bmesh.new()
     bm.from_mesh(mesh)
@@ -54,12 +56,19 @@ def fix_degenerate_faces(obj: bpy.types.Object, config: dict) -> Optional[str]:
         bmesh.ops.delete(bm, geom=[e for e in edges if e.is_valid and not e.link_faces], context="EDGES")
 
     if cfg.get("fix_degenerate_faces", True):
-        edges = list({edge for face in degenerate() for edge in face.edges})
+        faces = degenerate()
+        edges = list({edge for face in faces for edge in face.edges})
+        # by position: dissolve_degenerate rebuilds the vertices and edges it touches
+        spots = {v.co.to_tuple() for face in faces for v in face.verts}
         bmesh.ops.dissolve_degenerate(bm, dist=cfg.get("degenerate_merge_distance", 0.0001), edges=edges)
         # Collinear faces with long edges survive dissolve_degenerate but still fail the check
         leftovers = degenerate()
         if leftovers:
-            bmesh.ops.delete(bm, geom=leftovers, context="FACES")
+            bmesh.ops.delete(bm, geom=leftovers, context="FACES_ONLY")
+        if spots:  # what both leave loose (a lone collinear quad), not what the mesh already had
+            bmesh.ops.delete(bm, geom=[e for e in bm.edges if not e.link_faces and
+                                       all(v.co.to_tuple() in spots for v in e.verts)], context="EDGES")
+            bmesh.ops.delete(bm, geom=[v for v in bm.verts if not v.link_edges and v.co.to_tuple() in spots], context="VERTS")
 
     bm.to_mesh(mesh)
     mesh.update()

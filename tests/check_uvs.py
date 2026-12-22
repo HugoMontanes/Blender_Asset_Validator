@@ -362,6 +362,15 @@ check("Auto Unwrap operator with Straighten runs and leaves 6 clean islands",
       str(unwrap_report(straight, config(texel_density=0))))
 check("auto unwrap restores Object Mode and the selection", bpy.context.mode == "OBJECT" and straight.select_get()
       and bpy.context.view_layer.objects.active == straight)
+# a mesh with no faces selected alongside: skipped, not a traceback from the pack (stress EmptyMesh, EdgesOnly)
+faceless = from_bm("AutoEdgesOnly", lambda bm: bm.edges.new((bm.verts.new((0, 0, 0)), bm.verts.new((1, 0, 0)))))
+for op, kwargs in (("auto_unwrap", {}), ("set_texel_density", {"density": 512})):
+    select(straight, faceless)
+    try:
+        r = getattr(bpy.ops.asset_validator, op)(**kwargs); err = ""
+    except RuntimeError as e:
+        r, err = None, str(e).strip().splitlines()[-1]
+    check(f"{op}: a mesh with no faces in the selection is skipped", r == {"FINISHED"}, err)
 # Straightening cost the whole mesh per island: 85 s on a papercraft robot's 8,475 islands, most of them one
 # face. Like it: 1,500 one-quad islands and 100 two-quad ones next to a 20k-triangle part
 def strips(bm):

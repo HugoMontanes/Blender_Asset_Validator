@@ -7,6 +7,7 @@ from typing import Any
 
 import bpy
 
+from .mesh_utils import invalid_mesh, repair_mesh
 from .registry import get_checks
 from .result import CheckResult, Severity
 from .roles import role
@@ -78,19 +79,9 @@ def get_validation_objects(config: dict[str, Any]) -> list[bpy.types.Object]:
     return [obj for obj in objects if obj.type == "MESH"]
 
 
-def _invalid_mesh(mesh: bpy.types.Mesh) -> bool:
-    """Blender's own Mesh.validate finds something to repair, measured on a copy. A stale edit-mode
-    selection index made bmesh.from_mesh crash Blender in every check that reads the mesh."""
-    copy = mesh.copy()
-    try:
-        return copy.validate(clean_customdata=False)
-    finally:
-        bpy.data.meshes.remove(copy)
-
-
 def _invalid_mesh_result(obj: bpy.types.Object) -> CheckResult:
     def repair():
-        obj.data.validate(clean_customdata=False)
+        repair_mesh(obj.data)
         return "Repaired the mesh data"
     return CheckResult(
         severity=Severity.ERROR,
@@ -130,7 +121,7 @@ def validation_steps(
     if objects is None:
         objects = get_validation_objects(config)
 
-    invalid_meshes = {m for m in {o.data for o in objects if o.type == "MESH"} if _invalid_mesh(m)}  # once per mesh
+    invalid_meshes = {m for m in {o.data for o in objects if o.type == "MESH"} if invalid_mesh(m)}  # once per mesh
     results = [_invalid_mesh_result(obj) for obj in objects if obj.type == "MESH" and obj.data in invalid_meshes]
     invalid = {r.object_name for r in results}
     objects = [obj for obj in objects if obj.name not in invalid]

@@ -130,7 +130,7 @@ try:
     dup_mesh.materials.append(bpy.data.materials.new("DupsM"))
     dups = bpy.data.objects.new("Dups", dup_mesh); bpy.context.scene.collection.objects.link(dups)
     lod_ops.generate_lods([dups], CFG)
-    invalid = [l.name for l in lod_ops.lods_of(dups) if engine._invalid_mesh(l.data)]
+    invalid = [l.name for l in lod_ops.lods_of(dups) if engine.invalid_mesh(l.data)]
     check("LODs come out as valid meshes (no duplicate faces), even from a source with some", len(lod_ops.lods_of(dups)) == 3 and not invalid, str(invalid))
     # LOD3 crumpled a 48-sided barrel (1.3 % of its size) with no word: a LOD that strays past lod.max_deviation says so
     shape = lod_ops._shape(dups.data, dups.matrix_world)
