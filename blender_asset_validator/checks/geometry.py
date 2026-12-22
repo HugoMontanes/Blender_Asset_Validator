@@ -2,8 +2,9 @@ from functools import partial
 from typing import List
 
 import bpy
+import numpy as np
 
-from ..core.mesh_utils import evaluated_triangle_count
+from ..core.mesh_utils import evaluated_triangle_count, read_array
 from ..core.registry import register_check
 from ..core.result import CheckResult, Severity
 from ..operations.cleanup import fix_degenerate_faces as _fix_degenerate_faces
@@ -38,17 +39,35 @@ def check_ngons(objects: List[bpy.types.Object], config: dict) -> List[CheckResu
         return results
 
     for obj in objects:
-        ngon_count = sum(1 for p in obj.data.polygons if len(p.vertices) > 4)
+        ngon_count = _exported_ngons(obj)
         if ngon_count:
             results.append(CheckResult(
                 severity=Severity.WARNING,
                 message=f"'{obj.name}' has {ngon_count} ngon(s) (faces with 5+ verts)",
                 object_name=obj.name,
-                fix_hint="Edit Mode > Face Select > Select All By Trait > Faces by Sides (>4)",
+                fix_hint="Edit Mode > Select All By Trait > Faces by Sides (>4). None there: a modifier (Boolean...) makes them",
                 check_name="ngons",
             ))
 
     return results
+
+
+def _exported_ngons(obj) -> int:
+    """Ngons of what exports (a Boolean adds them, a Triangulate removes them), Bevels left out: a bevel
+    ending on an unbevelled edge leaves planar ngons, and Prep's own Bevel does that on most hard surface."""
+    bevels = [m for m in obj.modifiers if m.type == "BEVEL" and m.show_viewport]
+    for m in bevels:
+        m.show_viewport = False
+    try:
+        evaluated = obj.evaluated_get(bpy.context.evaluated_depsgraph_get())
+        mesh = evaluated.to_mesh()
+        try:
+            return int((read_array(mesh.polygons, "loop_total", dtype=np.int32) > 4).sum())
+        finally:
+            evaluated.to_mesh_clear()
+    finally:
+        for m in bevels:
+            m.show_viewport = True
 
 
 @register_check

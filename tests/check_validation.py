@@ -174,6 +174,22 @@ check("UDIM image not reported missing", not any("udim" in t.lower() and "missin
 check("generated image reported as no file on disk (expected)", any("gen" in t and "no file on disk" in t for _, _, t in M))
 check("good cube still clean in mixed run", not any("'GoodCube'" in t for _, s, t in M if s != "INFO"))
 
+# ngons are counted on what exports: an unapplied Boolean makes them, a Triangulate removes them
+cutter = make_mesh("NgonCutter", lambda bm: bmesh.ops.create_cone(bm, cap_ends=True, segments=32, radius1=0.2, radius2=0.2, depth=2))
+boxed = make_mesh("BoolBox", cube)
+boxed.modifiers.new("Boolean", "BOOLEAN").object = cutter
+tri_ng = make_mesh("TriNgon", ngon); tri_ng.modifiers.new("Triangulate", "TRIANGULATE")
+from blender_asset_validator.operations import hard_surface
+crate = make_mesh("BevelCrate", lambda bm: (cube(bm), bmesh.ops.inset_individual(bm, faces=bm.faces[:], thickness=0.08, depth=-0.03)))
+hard_surface.prep_mesh(crate, engine.load_config(), math.radians(30), bevel=True); hard_surface.add_modifiers(crate, 2)
+boxed.modifiers.new("Bevel", "BEVEL")  # a Bevel next to the Boolean must not hide the Boolean's ngons
+ngon_res = {r.object_name for r in geometry.check_ngons([boxed, tri_ng, crate], {})}
+check("ngons: unapplied Boolean's 32-gons flagged, Bevel alongside", "BoolBox" in ngon_res, str(ngon_res))
+check("ngons: ngon under a Triangulate not flagged", "TriNgon" not in ngon_res, str(ngon_res))
+check("ngons: Prep + Bevel's own planar ngons not flagged", "BevelCrate" not in ngon_res, str(ngon_res))
+check("ngons: the Bevel is back on", all(m.show_viewport for m in crate.modifiers), str([m.show_viewport for m in crate.modifiers]))
+for o in (cutter, boxed, tri_ng, crate): bpy.data.objects.remove(o)
+
 # ---------- 3. Fix All ----------
 AV.validate()
 r = AV.fix_all()

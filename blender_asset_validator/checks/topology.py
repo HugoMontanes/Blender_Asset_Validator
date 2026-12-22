@@ -86,12 +86,15 @@ def topology_stats(bm, max_valence: int, curve_angle: float, min_quality: float,
             if v.is_boundary or not v.link_faces:
                 continue
             valence = len(v.link_edges)
+            if valence == 4:
+                continue
+            bend = max(e.calc_face_angle(0.0) for e in v.link_edges)
+            if bend > hard_angle:  # a hard corner: shading splits there, poles belong there
+                continue
             if valence > max_valence:
                 high_poles += 1
-            elif valence != 4:
-                bend = max(e.calc_face_angle(0.0) for e in v.link_edges)
-                if curve_angle < bend <= hard_angle:  # past hard_angle it's a hard corner, poles belong there
-                    curved_poles += 1
+            elif bend > curve_angle:
+                curved_poles += 1
 
     slivers = 0
     for f in bm.faces:

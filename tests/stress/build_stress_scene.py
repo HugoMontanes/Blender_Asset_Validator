@@ -317,7 +317,7 @@ def row_hard_surface(row, config):
     hard_surface.prep_mesh(golden, config, math.radians(30), bevel=True)
     hard_surface.add_modifiers(golden, 2)
     row.add(golden, "The add-on's own Prep + Bevel 2 + Weighted Normal output: an artist expects it to pass clean",
-            forbid=["*error", "uvs", "uv_layout", "shading", "topology"])
+            forbid=["*error", "uvs", "uv_layout", "shading", "topology", "ngons"])
 
     panel = from_bm("BooleanPanel", cube(1.0))
     cutter = from_bm("PanelCutter", lambda bm: [bmesh.ops.translate(bm, vec=(x, y, 0), verts=bmesh.ops.create_cone(
