@@ -101,6 +101,8 @@ def _lods_of_one(obj, base, levels, settings, clean, max_deviation, work, made) 
         return [f"Skipped '{obj.name}': no faces to make LODs of"]
     if obj.type == "MESH" and obj.data.shape_keys:
         created.append(f"'{obj.name}' has shape keys: its LODs are baked in the current shape, without them")
+    if any(m.type == "ARMATURE" and m.object is not None for m in obj.modifiers):
+        created.append(f"'{obj.name}' deforms with an Armature: its LODs are baked in the current pose, without it")
     smooth = any(p.use_smooth for p in base.polygons)
     surface = Surface(base) if clean else None
     base_shape = _shape(base, obj.matrix_world)

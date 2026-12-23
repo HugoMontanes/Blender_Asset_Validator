@@ -263,11 +263,11 @@ def row_modifiers(row):
     for p in sk.data:
         p.co.z *= 0.5
     row.add(keys, "Rock with shape keys: do LODs / Clean Topology / Retopologize / Fix keep them?",
-            gap="LODs say they drop the shape keys and Clean Topology keeps them; Retopologize drops them without saying so")
+            gap="LODs drop the shape keys (Generate LODs and lod_deform say so); Clean Topology keeps them, Retopologize says it drops them")
 
     skinned = skinned_arm()
     row.add(skinned[0], "Arm skinned to a bent armature: the export is the posed mesh", extra=skinned[1:],
-            select=[skinned[0].name], forbid=["modifiers"], gap="LODs bake the pose and drop the Armature (known, phase 5); nothing warns at validation")
+            select=[skinned[0].name], forbid=["modifiers"], gap="LODs bake the pose and drop the Armature (known, phase 5); Generate LODs and lod_deform say so")
 
     disp = plane("DisplaceUnapplied", 40, 40, 2, 2)
     tex = bpy.data.textures.new("StressClouds", "CLOUDS")

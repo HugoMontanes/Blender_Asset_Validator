@@ -11,6 +11,7 @@ from ..core.registry import register_check
 from ..core.result import CheckResult, Severity
 from ..operations.cleanup import fix_degenerate_faces as _fix_degenerate_faces
 from ..operations.decimate import fix_polycount as _fix_polycount
+from ..operations.lod import lods_of
 
 
 @register_check
@@ -32,6 +33,36 @@ def check_polycount(objects: List[bpy.types.Object], config: dict) -> List[Check
             ))
 
     return results
+
+
+@register_check(roles=("asset",))
+def check_lod_deform(objects: List[bpy.types.Object], config: dict) -> List[CheckResult]:
+    """Generate LODs bakes a static mesh: an asset that deforms or morphs has LODs that don't follow it in the engine."""
+    results = []
+    for obj in objects:
+        lods = lods_of(obj)
+        for what, has in (("deforms with an Armature", _skinned), ("has shape keys", _morphs)):
+            still = [lod.name for lod in lods if has(obj) and not has(lod)]
+            if still:
+                results.append(CheckResult(
+                    severity=Severity.WARNING,
+                    message=f"'{obj.name}' {what}, but its LOD(s) {', '.join(still)} don't: "
+                            "in the engine they stay in the shape they were baked in",
+                    object_name=obj.name,
+                    fix_hint="Make those LODs by hand with the Armature and weights (or the shape keys), "
+                             "or accept this if they're only seen still",
+                    check_name="lod_deform",
+                ))
+    return results
+
+
+def _skinned(obj) -> bool:
+    return any(m.type == "ARMATURE" and m.object is not None for m in obj.modifiers)
+
+
+def _morphs(obj) -> bool:
+    keys = obj.type == "MESH" and obj.data.shape_keys
+    return bool(keys) and len(keys.key_blocks) > 1  # a lone Basis morphs nothing
 
 
 @register_check(roles=("asset",))

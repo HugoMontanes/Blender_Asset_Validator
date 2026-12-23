@@ -449,6 +449,24 @@ check("transform Fix: none on a shared mesh, an animated, driven or linked root"
       not [r for r in transforms.check_transforms([shared, spun, driven, linked], no_loc) if r.fix], str([r.object_name for r in transforms.check_transforms([shared, spun, driven, linked], no_loc) if r.fix]))
 for o in (root, pivot, static, bolt, root_lod, shared, twin, spun, driven, linked): bpy.data.objects.remove(o)
 
+# LODs are baked static: a rigged or morphing asset is told when its LODs won't follow it
+rig = bpy.data.objects.new("DeformRig", bpy.data.armatures.new("DeformRig")); bpy.context.scene.collection.objects.link(rig)
+arm = make_mesh("SkinArm", cube); arm.modifiers.new("Armature", "ARMATURE").object = rig
+morph = make_mesh("MorphRock", cube); morph.shape_key_add(name="Basis"); morph.shape_key_add(name="Squash")
+basis = make_mesh("BasisRock", cube); basis.shape_key_add(name="Basis")
+bare = make_mesh("BareArm", cube); bare.modifiers.new("Armature", "ARMATURE").object = rig  # no LODs yet
+hand = make_mesh("HandArm", cube); hand.modifiers.new("Armature", "ARMATURE").object = rig
+hand_lod = make_mesh("HandArm_LOD1", cube); hand_lod.modifiers.new("Armature", "ARMATURE").object = rig  # made by hand, skinned
+lines = lod_ops_.generate_lods([arm, morph, basis], cfg)
+check("LOD deform: Generate LODs says the Armature is dropped", any("'SkinArm' deforms with an Armature" in l for l in lines), str(lines))
+deform = {(r.object_name, "Armature" in r.message): r for r in geometry.check_lod_deform([arm, morph, basis, bare, hand], cfg)}
+check("LOD deform: a skinned and a morphing asset warn, naming their static LODs; a lone Basis, no LODs or skinned LODs don't",
+      set(deform) == {("SkinArm", True), ("MorphRock", False)} and "SkinArm_LOD3" in deform[("SkinArm", True)].message
+      and all(r.severity == Severity.WARNING for r in deform.values()), str([(r.object_name, r.message) for r in deform.values()]))
+check("LOD deform: in the Budget & LODs step", "check_lod_deform" in bav.core.steps.STEPS[4][2])
+for o in (*lod_ops_.lods_of(arm), *lod_ops_.lods_of(morph), *lod_ops_.lods_of(basis), arm, morph, basis, bare, hand, hand_lod, rig):
+    bpy.data.objects.remove(o)
+
 # ---------- 3. Fix All ----------
 AV.validate()
 r = AV.fix_all()
