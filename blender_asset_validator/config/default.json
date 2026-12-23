@@ -11,7 +11,10 @@
     "check_normals": true,
     "check_manifold": true,
     "check_shading": true,
-    "degenerate_face_area_epsilon": 1e-10
+    "degenerate_face_area_epsilon": 1e-10,
+    "min_size": 0.01,
+    "max_size": 1000.0,
+    "size_description": "Metres: an asset whose largest side falls outside this range is warned (wrong units or scale)"
   },
   "uv": {
     "texture_size": 2048,

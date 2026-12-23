@@ -16,20 +16,22 @@ By default, each selected asset is exported to its own file, together with its L
 | Check | What it catches |
 |---|---|
 | **Naming** | Objects or mesh data that do not match the configured regex (default: PascalCase) |
-| **Transforms** | Unapplied location, rotation, or scale; a warning on parented parts whose link the export drops (each asset in its own file, the parent not exported, or an Unreal LOD group in its place) |
+| **Transforms** | Unapplied location, rotation, or scale (a NaN one too); a warning on parented parts whose link the export drops (each asset in its own file, the parent not exported, or an Unreal LOD group in its place) |
+| **Size** | Assets whose largest side is under `geometry.min_size` (1 cm) or over `geometry.max_size` (1 km): wrong units or scale |
 | **Polycount** | Triangle count over the configured budget (default: 50 000) |
 | **Ngons** | Faces with more than 4 vertices |
-| **UVs** | Missing UV maps, overlapping UV0 islands. A face stacked exactly on another face of a different loose piece (foliage cards) or of its own UV island (a mirror welded at the centre) shares its texels on purpose and doesn't count; faces of one piece stacked across islands (UV > Reset) still do. The UV layout INFO line counts the stacked faces |
+| **UVs** | Missing UV maps, a UV0 with every UV on one point (never unwrapped), overlapping UV0 islands. A face stacked exactly on another face of a different loose piece (foliage cards) or of its own UV island (a mirror welded at the centre) shares its texels on purpose and doesn't count; faces of one piece stacked across islands (UV > Reset) still do. The UV layout INFO line counts the stacked faces |
 | **UV layout** | UV0 islands off the object's own texel density (±`texel_tolerance`: textures that don't match inside one asset; an object evenly off the profile's target, px/m at `uv.texture_size`, is said in the INFO line), islands that stretch (area or angles), islands closer than `min_island_gap_px` to another (colours bleed in the mipmaps; measured on the texture's pixel grid), islands outside 0–1 (tiling materials and UDIM tiles allowed; tiling islands are not judged on density or stretch). Also reports each object's median texel density |
 | **Lightmap UV** | UV1 (the lightmap channel in Unreal and Unity) with overlapping faces or outside 0–1; a missing UV1 only when `uv.require_lightmap` is set. **Fix** rebuilds UV1 with Lightmap Pack and leaves UV0 alone |
-| **Geometry cleanup** | Degenerate / zero-area faces that should be fixed before export |
+| **Geometry cleanup** | Degenerate / zero-area faces that should be fixed before export. Invalid mesh data (duplicate faces, a stale selection, NaN coordinates) is reported first, and its **Fix** runs Blender's own mesh validation |
 | **Topology** | Edge-flow rules: poles with 6+ edges, 3/5-edge poles on smoothly curved areas (hard corners are fine), sliver triangles, warped quads |
 | **Normals / manifold** | Faces facing against most of their part, closed parts facing inward (by signed volume), loose geometry, edges shared by 3+ faces |
 | **Shading** | Hard edges off UV seams, GPU vertex cost |
 | **Mid-poly** | Assets without a Weighted Normal modifier, only when `hard_surface.require_weighted_normal` is set. **Fix** adds one |
 | **Collisions** | Collision meshes named after a mesh that doesn't exist (they'd be left out) |
+| **Sockets** | Socket empties in the validation set with no asset parent (no export includes them). With `export.use_selection`, an orphan socket that isn't selected is outside the set and isn't reported |
 | **Bake pairs** | High-poly meshes (`_high`) with no low-poly to bake onto: a typo, or an asset whose name happens to end in the suffix (it would be left out of the checks and the export) |
-| **Materials** | Empty material slots, Image Texture nodes with no image or missing file |
+| **Materials** | Empty material slots, slots no face uses, Image Texture nodes with no image or missing file |
 | **Modifiers** | The mesh checks (degenerate faces, normals, manifold, materials, topology, UVs, lightmap UV) run again on what an object with unapplied modifiers exports, and report only what its own mesh doesn't show: a Solidify of 0 that makes degenerate faces, a Boolean's empty slot and collapsed UVs, a Displace's warped quads. Bevel, Triangulate and Weighted Normal (Prep's and bake's own) and the Armature (its rest mesh exports with the skin) stay off. No **Fix**: adjust the modifier, or apply it and use the check's Fix |
 
 Each failed check shows the offending object, a description of the problem, and a fix hint; many have **Fix** and **Show** (opens Edit Mode with the culprits selected). A warning that is fine for this asset can be **accepted** with the checkbox next to it: the reason is stored on the object and the report lists it as accepted. Errors can't be accepted.
@@ -140,7 +142,9 @@ Rules are driven by `config/default.json`, with the Engine's `config/engines/<en
     "allow_ngons": false,
     "check_uvs": true,
     "check_degenerate_faces": true,
-    "degenerate_face_area_epsilon": 1e-10
+    "degenerate_face_area_epsilon": 1e-10,
+    "min_size": 0.01,
+    "max_size": 1000.0
   },
   "transforms": {
     "check_location": true,

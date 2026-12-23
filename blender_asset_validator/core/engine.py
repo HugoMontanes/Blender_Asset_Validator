@@ -6,8 +6,9 @@ from pathlib import Path
 from typing import Any
 
 import bpy
+import numpy as np
 
-from .mesh_utils import invalid_mesh, repair_mesh
+from .mesh_utils import invalid_mesh, read_array, repair_mesh
 from .registry import get_checks
 from .result import CheckResult, Severity
 from .roles import role
@@ -76,19 +77,26 @@ def get_validation_objects(config: dict[str, Any]) -> list[bpy.types.Object]:
     else:
         objects = context.scene.objects
 
-    return [obj for obj in objects if obj.type == "MESH"]
+    return validated(objects, config)
+
+
+def validated(objects, config: dict[str, Any]) -> list[bpy.types.Object]:
+    """What validation looks at: the meshes, and the socket empties (check_sockets)."""
+    return [obj for obj in objects if obj.type == "MESH" or role(obj, config) == "socket"]
 
 
 def _invalid_mesh_result(obj: bpy.types.Object) -> CheckResult:
     def repair():
         repair_mesh(obj.data)
         return "Repaired the mesh data"
+    nan = int((~np.isfinite(read_array(obj.data.vertices, "co", 3, np.float64))).any(axis=1).sum())
     return CheckResult(
         severity=Severity.ERROR,
-        message=f"'{obj.name}' has invalid mesh data (a stale selection, duplicate faces...): reading it can crash "
-                "Blender, so its other checks wait until it's repaired",
+        message=f"'{obj.name}' has invalid mesh data ("
+                + (f"{nan} vertex(es) with NaN coordinates, a broken import" if nan else "a stale selection, duplicate faces...")
+                + "): reading it can crash Blender, so its other checks wait until it's repaired",
         object_name=obj.name,
-        fix_hint="Fix runs Blender's own mesh validation, which repairs it",
+        fix_hint="Fix runs Blender's own mesh validation, which repairs it" + (" (NaN coordinates become 0)" if nan else ""),
         check_name="mesh_data",
         fix=repair,
     )

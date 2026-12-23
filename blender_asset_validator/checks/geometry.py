@@ -1,3 +1,4 @@
+import math
 from contextlib import contextmanager
 from functools import partial
 from typing import List
@@ -30,6 +31,25 @@ def check_polycount(objects: List[bpy.types.Object], config: dict) -> List[Check
                 fix=partial(_fix_polycount, obj, config),
             ))
 
+    return results
+
+
+@register_check(roles=("asset",))
+def check_size(objects: List[bpy.types.Object], config: dict) -> List[CheckResult]:
+    """The largest side outside min_size..max_size: units or scale set wrong (a 1 mm crate, a 10 km chair)."""
+    results = []
+    cfg = config.get("geometry", {})
+    low, high = cfg.get("min_size", 0.01), cfg.get("max_size", 1000.0)
+    for obj in objects:
+        size = float(f"{max(obj.dimensions):.6g}")  # float32 bounds: a 1 km terrain measures 1000.00006
+        if obj.data.vertices and all(map(math.isfinite, obj.dimensions)) and not low <= size <= high:
+            results.append(CheckResult(
+                severity=Severity.WARNING,
+                message=f"'{obj.name}' is {size:g} m across at its largest, outside {low:g}–{high:g} m: wrong units or scale?",
+                object_name=obj.name,
+                fix_hint="Scale it to real size and apply the scale; if it really is that size, set geometry.min_size/max_size",
+                check_name="size",
+            ))
     return results
 
 

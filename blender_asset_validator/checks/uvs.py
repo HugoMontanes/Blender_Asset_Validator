@@ -36,6 +36,17 @@ def check_uvs(objects: List[bpy.types.Object], config: dict) -> List[CheckResult
             ))
             continue
 
+        uv = read_array(mesh.uv_layers[0].data, "uv", 2, np.float32)
+        if len(uv) and not np.ptp(uv, axis=0).any():  # a NaN UV spreads the range to NaN: not reported here
+            results.append(CheckResult(
+                severity=Severity.WARNING,
+                message=f"'{obj.name}' UV0 has every UV on one point: never unwrapped, or the whole object samples one texel",
+                object_name=obj.name,
+                fix_hint="Auto Unwrap, or Edit Mode > UV > Unwrap (U); fine if it's a single palette swatch",
+                check_name="uvs",
+            ))
+            continue
+
         if uv_overlap(mesh, mesh.uv_layers[0], stacked_ok=True):  # UV0: what the engine's materials sample
             results.append(CheckResult(
                 severity=Severity.WARNING,

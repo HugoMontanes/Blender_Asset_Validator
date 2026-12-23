@@ -281,6 +281,59 @@ cut.modifiers["Boolean"].show_viewport = False
 check("cutter: a switched-off Boolean cuts nothing, its operand is an asset", roles.role(knife, cfg) == "asset", roles.role(knife, cfg))
 for o in (shell, row, crate, knife, cut): bpy.data.objects.remove(o)
 
+# Small stress gaps: what exported broken or got dropped without a word
+found = lambda objs, name, c=cfg: [r for r in engine.run_validation(c, objs) if r.check_name == name]
+nanv = make_mesh("NaNVertex", cube); unwrap_cube_uv(nanv); nanv.data.vertices[0].co.x = float("nan")  # inf: the API clamps it to FLT_MAX
+r = found([nanv], "mesh_data")
+check("NaN: the invalid mesh data error names the NaN vertices", len(r) == 1 and "1 vertex(es) with NaN" in r[0].message, str([x.message for x in r]))
+r[0].fix()
+check("NaN: its Fix leaves every coordinate finite", all(map(math.isfinite, nanv.data.vertices[0].co)), str(tuple(nanv.data.vertices[0].co)))
+nant = make_mesh("NaNMove", cube); unwrap_cube_uv(nant); nant.location.x = float("nan")
+check("NaN: a NaN location is reported", any("location" in x.message for x in found([nant], "transforms")))
+nant.scale.x = float("nan")  # its dimensions turn NaN: the size check leaves it to the transforms one
+flat = make_mesh("UVAllZero", cube); flat.data.uv_layers[0].data.foreach_set("uv", [0.0] * 2 * len(flat.data.loops))
+check("UV with no area: every UV on one point is reported", any("one point" in x.message for x in found([flat], "uvs")),
+      str([x.message for x in found([flat], "uvs")]))
+swatch = make_mesh("UVSwatches", cube)
+for i, d in enumerate(swatch.data.uv_layers[0].data):
+    d.uv = (0.1 + 0.2 * (i // 4 % 4), 0.1)  # palette: each face on its own point
+check("UV with no area: a palette of points isn't", not [x for x in found([swatch], "uvs") if "one point" in x.message])
+slots = make_mesh("SpareSlots", cube); unwrap_cube_uv(slots)
+for n in ("Used", "Spare"):
+    slots.data.materials.append(bpy.data.materials.new(n))
+slots.data.polygons[0].material_index = 5  # past the last slot: Blender draws it with the last one
+r = [x for x in found([slots], "materials") if "no face" in x.message]
+check("unused slots: the slot no face uses is named, the clamped last one isn't", len(r) == 1 and "'Used'" in r[0].message
+      and "'Spare'" not in r[0].message and r[0].severity == Severity.WARNING, str([x.message for x in found([slots], "materials")]))
+rimmed = make_mesh("RimPanel", lambda bm: bmesh.ops.create_grid(bm, x_segments=2, y_segments=2, size=1.0)); unwrap_cube_uv(rimmed)
+rimmed.data.materials.append(bpy.data.materials.new("Rim"))
+rim = rimmed.modifiers.new("Solidify", "SOLIDIFY"); rim.thickness, rim.material_offset_rim = 0.1, 1
+check("unused slots: a slot only a Solidify's rim uses is used", not [x for x in engine.run_validation(cfg, [rimmed]) if "no face" in x.message],
+      str([x.message for x in engine.run_validation(cfg, [rimmed]) if "no face" in x.message]))
+bpy.data.objects.remove(rimmed)
+points = bpy.data.meshes.new("Points"); points.from_pydata([(0, 0, 0), (1, 1, 1)], [], [])
+dots = bpy.data.objects.new("Dots", points); bpy.context.scene.collection.objects.link(dots)
+dots.data.materials.append(bpy.data.materials.new("DotMat"))
+check("unused slots: a mesh with no faces isn't judged", not [x for x in found([dots], "materials") if "no face" in x.message])
+screw = make_mesh("Screw", lambda bm: bmesh.ops.create_cube(bm, size=0.006)); unwrap_cube_uv(screw)
+square = lambda s: (lambda bm: bmesh.ops.create_grid(bm, x_segments=1, y_segments=1, size=s / 2))
+km, past = make_mesh("Km", square(1000)), make_mesh("PastKm", square(1001))
+km.data.vertices[0].co.x -= 0.0001  # what float32 gives a 1 km terrain: 1000.0001 m
+sizes = {r.object_name for r in found([screw, km, past, nant, dots], "size")}
+check("size: 6 mm and 1,001 m warned; 1 km, a NaN scale and a 1 m point cloud not", sizes == {"Screw", "PastKm"}, str(sizes))
+check("size: the project's limits win", not found([screw], "size", dict(cfg, geometry=dict(cfg["geometry"], min_size=0.001))))
+lod_cfg = dict(cfg, roles={"socket": "^SOCKET_"})
+orphan = bpy.data.objects.new("SOCKET_Orphan", None); bpy.context.scene.collection.objects.link(orphan)
+held = bpy.data.objects.new("SOCKET_Held", None); bpy.context.scene.collection.objects.link(held); held.parent = screw
+rig = bpy.data.objects.new("Rig", None); bpy.context.scene.collection.objects.link(rig)
+on_empty = bpy.data.objects.new("SOCKET_OnEmpty", None); bpy.context.scene.collection.objects.link(on_empty); on_empty.parent = rig
+select(screw, orphan, held, on_empty)
+check("sockets: selected socket empties are in the validation set", {orphan, held} <= set(engine.get_validation_objects(lod_cfg)))
+r = found([screw, orphan, held, on_empty], "sockets", lod_cfg)
+check("sockets: none or a plain Empty above it is warned, one on its mesh isn't",
+      sorted(x.object_name for x in r) == ["SOCKET_OnEmpty", "SOCKET_Orphan"], str([x.message for x in r]))
+for o in (nanv, nant, flat, swatch, slots, dots, screw, km, past, orphan, held, on_empty, rig): bpy.data.objects.remove(o)
+
 # ---------- 3. Fix All ----------
 AV.validate()
 r = AV.fix_all()
@@ -349,6 +402,15 @@ def run_export(target, individual=True, objs=None):
     return r, files
 
 select(good); AV.generate_lods()
+stray = bpy.data.objects.new("SOCKET_Stray", None); bpy.context.scene.collection.objects.link(stray)
+orig_cfg = engine.load_config
+export_mod.load_config = lambda: dict(orig_cfg(), roles={"socket": "^SOCKET_"})
+try:
+    select(good, stray); AV.export()
+finally:
+    export_mod.load_config = orig_cfg
+check("export gate: a selected orphan socket is warned", any(r.check_name == "sockets" for r in results() or []), str(msgs("sockets")))
+bpy.data.objects.remove(stray)
 r, files = run_export("none")
 check("export none -> 1 fbx", r == {"FINISHED"} and files == ["GoodCube.fbx"], f"{r} {files}")
 r, files = run_export("unreal")

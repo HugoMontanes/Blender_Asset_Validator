@@ -41,7 +41,7 @@ def check_transforms(objects: List[bpy.types.Object], config: dict) -> List[Chec
 
         if cfg.get("check_location", True):
             loc = obj.location
-            if any(abs(v) > loc_thr for v in loc):
+            if not all(abs(v) <= loc_thr for v in loc):  # written so a NaN counts as unapplied
                 rounded = tuple(round(v, 4) for v in loc)
                 results.append(CheckResult(
                     severity=Severity.ERROR,
@@ -54,13 +54,13 @@ def check_transforms(objects: List[bpy.types.Object], config: dict) -> List[Chec
         if cfg.get("check_rotation", True):
             if obj.rotation_mode == "QUATERNION":
                 q = obj.rotation_quaternion
-                not_identity = abs(q.w - 1.0) > rot_thr or any(abs(v) > rot_thr for v in (q.x, q.y, q.z))
+                not_identity = not (abs(q.w - 1.0) <= rot_thr and all(abs(v) <= rot_thr for v in (q.x, q.y, q.z)))
             elif obj.rotation_mode == "AXIS_ANGLE":
                 aa = obj.rotation_axis_angle
-                not_identity = abs(aa[0]) > rot_thr
+                not_identity = not abs(aa[0]) <= rot_thr
             else:
                 rot = obj.rotation_euler
-                not_identity = any(abs(v) > rot_thr for v in rot)
+                not_identity = not all(abs(v) <= rot_thr for v in rot)
 
             if not_identity:
                 results.append(CheckResult(
@@ -73,7 +73,7 @@ def check_transforms(objects: List[bpy.types.Object], config: dict) -> List[Chec
 
         if cfg.get("check_scale", True):
             scale = obj.scale
-            if any(abs(v - 1.0) > sca_thr for v in scale):
+            if not all(abs(v - 1.0) <= sca_thr for v in scale):
                 rounded = tuple(round(v, 4) for v in scale)
                 results.append(CheckResult(
                     severity=Severity.ERROR,

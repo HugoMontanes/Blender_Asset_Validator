@@ -448,12 +448,11 @@ def row_environment(row):
 
     terrain = plane("Terrain1km", 250, 250, 1000, 1000, z=lambda x, y: 25 * np.sin(x / 90) * np.cos(y / 70))
     row.add(terrain, "1 km terrain, 125k tris, UVs 0-1: texel density 2 px/m, evenly (the INFO line says how far off target)",
-            expect=["polycount"], tools="auto",
+            expect=["polycount"], forbid=["size"], tools="auto",
             place=False)
     terrain.location = (0, row.y - 600, -30)
 
-    row.add(from_bm("Screw1mm", cyl(12, 0.003, 0.001)), "A 1 mm screw: scale off by 100 (cm vs m)?",
-            gap="No absurd-size check (bbox < 1 cm or > 1 km: phase 3)")
+    row.add(from_bm("Screw1mm", cyl(12, 0.003, 0.001)), "A 1 mm screw: scale off by 100 (cm vs m)?", expect=["size"])
     far = from_bm("FarFromOrigin", cube(1.0))
     far.data.transform(((1, 0, 0, 10000), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1)))
     row.add(far, "Location applied, but the geometry sits 10 km from the pivot", place=False,
@@ -468,7 +467,7 @@ def row_environment(row):
 
     zero = from_bm("UVAllZero", cube(1.0))
     zero.data.uv_layers[0].data.foreach_set("uv", [0.0] * 2 * len(zero.data.loops))
-    row.add(zero, "UV map present but every UV at (0,0): unwrapped never", gap="A UV map with no area at all isn't reported as 'not unwrapped'")
+    row.add(zero, "UV map present but every UV at (0,0): unwrapped never", expect=["uvs"])
 
     nan = from_bm("UVNaN", cube(1.0))
     nan.data.uv_layers[0].data[0].uv = (float("nan"), 0.5)
@@ -580,7 +579,7 @@ def row_robustness(row):
             "One triangle", tools="all")
     nanv = from_bm("NaNVertex", cube(1.0))
     nanv.data.vertices[0].co = (float("nan"), 0, 0)
-    row.add(nanv, "One NaN vertex (a broken import): nothing may crash", gap="NaN/inf coordinates aren't reported", tools="all")
+    row.add(nanv, "One NaN vertex (a broken import): nothing may crash, the error names it", expect=["mesh_data"], tools="all")
 
     many = from_bm("Materials64", lambda bm: bmesh.ops.create_grid(bm, x_segments=8, y_segments=8, size=1, calc_uvs=True), mat=None)
     for i in range(64):
@@ -588,7 +587,7 @@ def row_robustness(row):
     for p in many.data.polygons:
         p.material_index = p.index % 10
     row.add(many, "64 material slots: 3 empty, 51 used by no face (64 draw calls if it exported)", expect=["materials"],
-            gap="Material count against a draw-call budget, and slots no face uses, aren't checked (phase 3)")
+            gap="Material count against a draw-call budget isn't checked")
 
     row.add(from_bm("Cañón_Ñandú_ü", cube(1.0)), "Non-ASCII name: naming error, and export file names", expect=["naming"], tools="all")
     row.add(from_bm("A" * 63, cube(1.0)), "63-byte name, Blender's maximum: suffixes like _LOD1 / _high can't fit", tools="all")
@@ -660,7 +659,8 @@ def row_pipeline(row):
     orphan = bpy.data.objects.new("SOCKET_Orphan", None)
     orphan.location = (0.6, 0, 0)
     row.add(lamp, "Lamp with a parented socket + a socket parented to nothing", extra=[socket, orphan],
-            select=["Lamp"], gap="A SOCKET_ with no parent is silently left out of every export", tools=["validate", "export"])
+            select=["Lamp", "SOCKET_Orphan"], expect=["sockets"], tools=["validate", "export"],
+            gap="Selected with the lamp it warns; left unselected it is outside the selection and still silently dropped")
 
     manual = rock("RockManual", 4)
     manual_lod = rock("RockManual_LOD1", 3)

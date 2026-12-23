@@ -2,7 +2,9 @@ from pathlib import Path
 from typing import List
 
 import bpy
+import numpy as np
 
+from ..core.mesh_utils import read_array
 from ..core.registry import register_check
 from ..core.result import CheckResult, Severity
 
@@ -27,6 +29,23 @@ def check_materials(objects: List[bpy.types.Object], config: dict) -> List[Check
                     check_name="materials",
                 ))
             continue
+
+        slots = obj.material_slots
+        # Counted on what exports: a Solidify's rim or a Geometry Nodes tree can be a slot's only user
+        faces = obj.evaluated_get(bpy.context.evaluated_depsgraph_get()).data.polygons
+        if faces:  # a face's index past the last slot draws with the last slot
+            used = np.bincount(np.minimum(read_array(faces, "material_index", dtype=np.int64), len(slots) - 1),
+                               minlength=len(slots))
+            unused = [f"'{slots[i].material.name}'" if slots[i].material else f"slot {i}" for i in np.flatnonzero(used == 0)]
+            if unused:
+                results.append(CheckResult(
+                    severity=Severity.WARNING,
+                    message=f"'{obj.name}' has {len(unused)} material slot(s) no face uses: {', '.join(unused[:5])}"
+                            + (", ..." if len(unused) > 5 else ""),
+                    object_name=obj.name,
+                    fix_hint="Properties > Material > ⌄ > Remove Unused Slots",
+                    check_name="materials",
+                ))
 
         for slot_idx, slot in enumerate(obj.material_slots):
             if slot.material is None:

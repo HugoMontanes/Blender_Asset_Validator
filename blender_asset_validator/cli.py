@@ -25,7 +25,7 @@ if __name__ == "__main__" and not globals().get("__package__"):  # run as a scri
 
 import bpy
 
-from .core.engine import ENGINE_ITEMS, PRESET_ITEMS, load_config, run_validation
+from .core.engine import ENGINE_ITEMS, PRESET_ITEMS, load_config, run_validation, validated
 from .core.result import CheckResult, Severity
 from .report.generator import file_report, generate_report, write_report
 
@@ -72,7 +72,8 @@ def _validate_here(path, args) -> dict:
     if args.preset:
         scene.asset_validator_preset = args.preset
     print(f"\n### {path}")
-    results = run_validation(load_config(), [o for o in scene.objects if o.type == "MESH"])
+    config = load_config()
+    results = run_validation(config, validated(scene.objects, config))
     generate_report(results)
     return file_report(str(path), scene.asset_validator_engine, scene.asset_validator_preset, results)
 

@@ -93,6 +93,18 @@ def check_collisions(objects: List[bpy.types.Object], config: dict) -> List[Chec
     return results
 
 
+@register_check(roles=("socket",))
+def check_sockets(objects: List[bpy.types.Object], config: dict) -> List[CheckResult]:
+    """A socket rides in its parent asset's file: with no asset above it, no export has it."""
+    return [CheckResult(
+        severity=Severity.WARNING,
+        message=f"Socket '{obj.name}' isn't parented to an asset: no export includes it",
+        object_name=obj.name,
+        fix_hint="Parent it to its mesh: select the socket, then the mesh, Ctrl+P > Object (Keep Transform)",
+        check_name="sockets",
+    ) for obj in objects if not (obj.parent and obj.parent.type == "MESH" and role(obj.parent, config) == "asset")]
+
+
 @register_check(roles=("high",))
 def check_bake_pairs(objects: List[bpy.types.Object], config: dict) -> List[CheckResult]:
     """A high-poly mesh skips the checks and the export; with no low to bake onto it's

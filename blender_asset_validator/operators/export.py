@@ -37,7 +37,8 @@ class ASSET_VALIDATOR_OT_export(ObjectModeOnly, bpy.types.Operator):
             self.report({"ERROR"}, f"Unknown lod.export_target '{target}' ({', '.join(_TARGETS)})")
             return {"CANCELLED"}
         # Selected LODs and collisions ride along with their asset, never as assets of their own
-        assets = [o for o in get_validation_objects(config) if role(o, config) == "asset"]
+        chosen = get_validation_objects(config)
+        assets = [o for o in chosen if role(o, config) == "asset"]
 
         if not assets:
             self.report({"ERROR"}, "Export blocked: no mesh objects are available for export")
@@ -49,8 +50,9 @@ class ASSET_VALIDATOR_OT_export(ObjectModeOnly, bpy.types.Operator):
             return {"CANCELLED"}
 
         parts = {obj: _parts(obj, config) for obj in assets}
-        # Gate everything that will be written, LODs and collisions included
-        results = validate_and_store(config, objects=[o for p in parts.values() for o in p if o.type == "MESH"])
+        # Gate everything that will be written, LODs and collisions included, and the selected sockets (orphans warn)
+        results = validate_and_store(config, objects=list(dict.fromkeys(
+            [o for p in parts.values() for o in p if o.type == "MESH"] + [o for o in chosen if role(o, config) == "socket"])))
 
         errors = [r for r in results if r.severity == Severity.ERROR]
         if errors:

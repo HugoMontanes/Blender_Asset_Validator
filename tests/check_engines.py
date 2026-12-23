@@ -269,6 +269,13 @@ try:
     code = cli.main(["--report", html_path, "--engine", "unreal", ok_blend, bad_blend])
     check("cli: a failing file gives exit 1", code == 1)
     check("cli: html lists both files", all(name in open(html_path, encoding="utf-8").read() for name in ("ok.blend", "bad.blend")))
+    bpy.ops.wm.open_mainfile(filepath=ok_blend)
+    bpy.context.scene.collection.objects.link(bpy.data.objects.new("SOCKET_Loose", None))
+    loose_blend = os.path.join(WORK, "loose.blend")
+    bpy.ops.wm.save_as_mainfile(filepath=loose_blend)
+    cli.main(["--report", json_path, loose_blend])
+    check("cli: an unparented socket is warned", any(r["object"] == "SOCKET_Loose" and r["check"] == "sockets"
+          for r in json.load(open(json_path))["files"][0]["results"]))
     def files_of(*argv):
         code = cli.main(["--report", json_path, *argv])
         return code, json.load(open(json_path))["files"]
