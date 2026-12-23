@@ -493,12 +493,12 @@ def udim_material():
     for number in (1001, 1002, 1003):  # one PNG per tile on disk; loading the first as TILED finds the rest
         tile = bpy.data.images.new(f"tile{number}", 64, 64)
         tile.pixels.foreach_set(np.tile([number % 10 / 3, 0.4, 0.6, 1.0], 64 * 64).astype(np.float32))
-        tile.filepath_raw, tile.file_format = os.path.join(folder, f"T_PropUDIM.{number}.png"), "PNG"
+        tile.filepath_raw, tile.file_format = os.path.join(folder, f"T_PropUDIM_D.{number}.png"), "PNG"
         tile.save()
         bpy.data.images.remove(tile)
-    image = bpy.data.images.load(os.path.join(folder, "T_PropUDIM.1001.png"))
+    image = bpy.data.images.load(os.path.join(folder, "T_PropUDIM_D.1001.png"))
     image.source = "TILED"
-    image.name = "T_PropUDIM"
+    image.name = "T_PropUDIM_D"
     node = mat.node_tree.nodes.new("ShaderNodeTexImage")
     node.image = image
     mat.node_tree.links.new(node.outputs["Color"], mat.node_tree.nodes["Principled BSDF"].inputs["Base Color"])

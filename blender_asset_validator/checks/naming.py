@@ -40,7 +40,27 @@ def check_naming(objects: List[bpy.types.Object], config: dict) -> List[CheckRes
                 fix=partial(_rename_data, obj, compiled) if compiled.match(name) else None,
             ))
 
+        prefixes = config.get("naming", {}).get("prefixes", {})
+        kind = "skeletal_mesh" if obj.find_armature() else "static_mesh"
+        wanted = prefixes.get(kind)
+        if wanted and role(obj, config) == "asset" and not obj.name.startswith(tuple(wanted)):  # a LOD carries its asset's
+            results.append(CheckResult(
+                severity=Severity.WARNING,
+                message=f"'{obj.name}' has no {wanted[0]} prefix ({kind.replace('_', ' ')}, naming.prefixes)",
+                object_name=obj.name,
+                fix_hint=f"Fix renames it {wanted[0]}..., with its collisions, LODs and high-poly meshes",
+                check_name="naming",
+                fix=partial(_add_prefix, obj, wanted[0], prefixes, config),
+            ))
+
     return results
+
+
+def _add_prefix(obj, prefix: str, prefixes: dict, config: dict) -> str:
+    """Read at Fix time, after the name Fix may have run: a mesh prefix of the other kind is swapped, not stacked."""
+    others = [p for kind in ("static_mesh", "skeletal_mesh") for p in prefixes.get(kind, [])]
+    bare = next((obj.name[len(p):] for p in others if obj.name.startswith(p)), obj.name)
+    return _rename_object(obj, prefix + bare, config)
 
 
 def _sanitized(name: str) -> str:

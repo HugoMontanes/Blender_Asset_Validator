@@ -15,6 +15,7 @@
     "description": "PascalCase"
   },
   "materials": {
-    "max_texture_size": 2048
+    "max_texture_size": 2048,
+    "max_materials": 2
   }
 }

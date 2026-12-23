@@ -15,7 +15,7 @@ By default, each selected asset is exported to its own file, together with its L
 
 | Check | What it catches |
 |---|---|
-| **Naming** | Objects or mesh data that do not match the configured regex (default: PascalCase) |
+| **Naming** | Objects or mesh data that do not match the configured regex (default: PascalCase). With the Unreal profile, an asset without `SM_` (or `SK_` when an Armature deforms it): Fix adds it, swapping a wrong one, and renames its collisions, LODs and high-poly meshes with it |
 | **Pivot** | Assets whose origin is further from their geometry than their own largest side (a pivot at the base or a corner is fine): the engine places and rotates them around that point |
 | **Transforms** | Unapplied location, rotation, or scale (a NaN one too); a warning on parented parts whose link the export drops (each asset in its own file, the parent not exported, or an Unreal LOD group in its place). Fix on a root that isn't animated or driven, isn't linked from a library and doesn't share its mesh: applies its rotation and scale, and its LODs' (custom normals kept, even under a negative scale). Its children stay in place and their scale is applied; a child with no rotation of its own gets its inherited rotation applied too, while a rotated child keeps its rotation (a moving part's pivot) and has no Fix |
 | **Size** | Assets whose largest side is under `geometry.min_size` (1 cm) or over `geometry.max_size` (1 km): wrong units or scale |
@@ -33,7 +33,7 @@ By default, each selected asset is exported to its own file, together with its L
 | **Collisions** | Collision meshes named after a mesh that doesn't exist (they'd be left out), and closed ones more than 1 % concave against their convex hull (Unreal collides with the hull) |
 | **Sockets** | Socket empties in the validation set with no asset parent (no export includes them). With `export.use_selection`, an orphan socket that isn't selected is outside the set and isn't reported |
 | **Bake pairs** | High-poly meshes (`_high`) with no low-poly to bake onto: a typo, or an asset whose name happens to end in the suffix (it would be left out of the checks and the export) |
-| **Materials** | Empty material slots, slots no face uses, Image Texture nodes with no image or missing file. Textures: a side that isn't a power of 2 or is over `materials.max_texture_size`, and the wrong colour space for what the image feeds (sRGB into a data input such as a Normal Map, roughness or a mask; Non-Color into Base Color or Emission). Fix sets the colour space. An image feeding both kinds, or a node group, isn't judged |
+| **Materials** | Empty material slots, slots no face uses, more distinct materials than `materials.max_materials` (each is a draw call), Image Texture nodes with no image or missing file. With the Unreal profile, a material without `M_`/`MI_` (Fix adds `M_`), and a texture file without `T_` or without the suffix for what it feeds (`_N` normal map; `_D`/`_BC`/`_E` colour; `_ORM`/`_R`/`_M`/`_AO`/`_H`/`_O` data), with no Fix since the name is the file's. Textures: a side that isn't a power of 2 or is over `materials.max_texture_size`, and the wrong colour space for what the image feeds (sRGB into a data input such as a Normal Map, roughness or a mask; Non-Color into Base Color or Emission). Fix sets the colour space. An image feeding both kinds, or a node group, isn't judged |
 | **Modifiers** | The mesh checks (degenerate faces, normals, manifold, materials, topology, UVs, lightmap UV) run again on what an object with unapplied modifiers exports, and report only what its own mesh doesn't show: a Solidify of 0 that makes degenerate faces, a Boolean's empty slot and collapsed UVs, a Displace's warped quads. Bevel, Triangulate and Weighted Normal (Prep's and bake's own) and the Armature (its rest mesh exports with the skin) stay off. No **Fix**: adjust the modifier, or apply it and use the check's Fix. Also a Mirror with Merge off and vertices on its mirror plane (doubled: the mesh exports open down the middle), whose **Fix** turns Merge on |
 
 Each failed check shows the offending object, a description of the problem, and a fix hint; many have **Fix** and **Show** (opens Edit Mode with the culprits selected). A warning that is fine for this asset can be **accepted** with the checkbox next to it: the reason is stored on the object and the report lists it as accepted. Errors can't be accepted.
@@ -167,7 +167,8 @@ Rules are driven by `config/default.json`, with the Engine's `config/engines/<en
   "materials": {
     "require_material": true,
     "check_textures": true,
-    "max_texture_size": 4096
+    "max_texture_size": 4096,
+    "max_materials": 4
   },
   "topology": {
     "check_topology": true,
@@ -226,10 +227,10 @@ UV checks measure UV0 (the first UV map, the one the engine's materials sample) 
 
 Two presets are included:
 
-| Preset | Budget | Ngons | Texel density | Max texture |
-|---|---|---|---|---|
-| `mobile.json` | 5 000 triangles | not allowed | 256 px/m at 1024 px, 4 px gaps | 2048 px |
-| `cinematic.json` | 500 000 triangles | allowed | 1024 px/m at 4096 px, 16 px gaps | 8192 px |
+| Preset | Budget | Ngons | Texel density | Max texture | Materials |
+|---|---|---|---|---|---|
+| `mobile.json` | 5 000 triangles | not allowed | 256 px/m at 1024 px, 4 px gaps | 2048 px | 2 |
+| `cinematic.json` | 500 000 triangles | allowed | 1024 px/m at 4096 px, 16 px gaps | 8192 px | 8 |
 
 ---
 

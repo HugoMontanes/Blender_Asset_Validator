@@ -1,7 +1,8 @@
 {
   "naming": {
     "pattern": "^[A-Z][a-zA-Z0-9_]+$",
-    "description": "PascalCase — starts with uppercase, letters/numbers/underscores only"
+    "description": "PascalCase — starts with uppercase, letters/numbers/underscores only",
+    "prefixes_description": "Name prefixes the Engine asks for: static_mesh, skeletal_mesh (an asset with an Armature), material, texture (its file name); the first of each list is what Fix adds. texture_suffixes: the endings a texture needs for what it feeds (color, normal, data). Set by the Engine dropdown (Unreal)"
   },
   "geometry": {
     "max_triangles": 50000,
@@ -93,6 +94,8 @@
     "require_material": true,
     "check_textures": true,
     "max_texture_size": 4096,
+    "max_materials": 4,
+    "max_materials_description": "Distinct materials an asset may use (each is a draw call; 0 = no limit)",
     "max_texture_size_description": "Pixels: a texture with a larger side is warned (0 = no limit); textures also have to be powers of 2 and in the colour space their input needs"
   },
   "export": {

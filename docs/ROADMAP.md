@@ -55,7 +55,7 @@ Documento para retomar el trabajo desde cualquier chat o dispositivo. Al empezar
 | 0 Cimientos | `feature/phase-0-foundations` | hecha, revisada, testeada (234 tests) y commiteada. Falta: que el usuario pruebe el último zip en su escena y verificar en motor. Arreglos de las pruebas con el Makarov en `bugfix/hard-surface-normals-and-lods` (252 tests) |
 | 1 UVs y texel density | `feature/phase-1-uvs` (desde `bugfix/hard-surface-normals-and-lods`, sin ticket) | hecha, revisada (`/ponytail-review`, `/code-review`), testeada (319 tests) y commiteada. Falta: probarla con interfaz en tu escena y revisar el panel (ver "Siguiente paso" en la fase 1) |
 | 2 Hard surface | `feature/phase-2-hard-surface` (desde `feature/phase-1-uvs`, sin ticket) | primera parte (Hard Surface Prep, Bevel, check de mid-poly) commiteada en `f82c897`. Segunda parte, el bake helper (rol `high`, Bake Normals, Export Bake Pairs), y `--jobs` en el CLI: testeados (368 tests; `check_scene` falla con la escena actual, ver notas) y commiteados el 2026-10-29 sin revisar, a petición del usuario. El 2026-11-03 se revisaron (10 hallazgos, 7 arreglados) y se arregló el solape de UVs con islas lejanas: 379 tests, revisado y commiteado el 2026-11-04 (`7c31cc2`). El mismo día: Auto Unwrap y Prep modales con Esc, y los tres bugs conocidos de Prep arreglados (385 tests), revisados y commiteados (`ffbf5d9`). Después, en `feature/showroom` (desde esa rama, sin ticket): pruebas con BlenderSuitTest_01, el arreglo del crash por mallas corruptas, los LODs sin caras duplicadas y el showroom (ver "Pruebas con BlenderSuitTest_01 y showroom"): 395 tests, revisado y commiteado en esa rama. En el repo solo va el script del showroom: el `.blend` y la normal map se regeneran. Lo siguiente está en "Siguiente paso" de la segunda parte. El 2026-11-05, en `feature/phase-2-subd-high` (desde `feature/showroom`, sin ticket): Make SubD High y el arreglo de Bake Normals con materiales con normal map (ver "Tercera parte"), testeados (435 tests; `check_scene` sale con SKIP porque en este equipo no está `Addon_Test.blend`) y revisados. Zip reconstruido e instalado en un perfil aislado; commiteado el mismo día. Después, en `bugfix/run2-findings` (sin ticket), los arreglos 1-3 del run 2, comprobados con el run 3 (444 tests). Luego, el stress test (`tests/stress/`) y el arreglo de sus cuelgues, fusionados en esta rama desde `bugfix/stress-hangs` (456 tests; ver "Cuelgues del stress test arreglados"). Después, `uv_layout` deja de juzgar densidad y stretch en las islas de materiales tiling/trim (límites conocidos: una isla con una sola cara trim cuenta entera como tiling, y `tiling_materials` es de subcadena, así que `Trimmed_Armor` coincide con `trim`). El 2026-12-22, los dos falsos positivos o huecos que quedaban del stress (CrateGolden y BooleanUnapplied): 463 tests, revisados y commiteados. Después, en `bugfix/stress-tools` (sin ticket), las herramientas que rompen con los casos sintéticos (ver "Herramientas que rompen en el stress test"): 477 tests, revisados y commiteados. Después, en `bugfix/stress-noise` (desde `bugfix/stress-tools`, sin ticket), tres de los cuatro ruidos del stress (ver "Ruido del stress test"): 493 tests, revisados y commiteados. Después, en `bugfix/stress-gaps` (desde `bugfix/stress-noise`, sin ticket), el hueco de la malla que se exporta y los cortadores de Boolean (ver "Huecos del stress test: la malla que se exporta"): 506 tests, revisados y commiteados. Después, en `bugfix/stress-small-gaps` (desde `bugfix/stress-gaps`, sin ticket), cinco huecos pequeños del stress (ver "Huecos pequeños del stress test"): 520 tests, revisados y commiteados. Después, en `bugfix/stress-last-gaps` (desde `bugfix/stress-small-gaps`, sin ticket), los cuatro últimos huecos con regla clara (ver "Últimos huecos del stress test"): 530 tests, revisados y commiteados. Después, en `bugfix/transform-fix` (desde `bugfix/stress-last-gaps`, sin ticket), el Fix de rotación y escala (ver "Fix de transforms"): 541 tests, revisados y commiteados. Después, en `bugfix/lod-deform-warnings` (desde `bugfix/transform-fix`, sin ticket), los avisos de LODs que no siguen al Armature ni a las shape keys de su asset (ver "LODs estáticos de assets que se deforman"): 544 tests, revisados y commiteados. Toda la cadena está subida en `origin/bugfix/lod-deform-warnings` con el texto del PR a `main` listo; el PR lo abre el usuario (en este equipo no hay `gh`). Después, en `feature/phase-2-trim-sheets` (sin ticket), las trim sheets (ver "Trim sheets, criterios"): 555 tests, revisados y commiteados. Quedan las herramientas que rompen con modelos reales (faltan en este equipo) y la autointersección y el z-fighting (fase 4) |
-| 3 Entornos, colisiones, texturas | `feature/phase-3-textures` (desde `feature/phase-2-trim-sheets`, sin ticket) | checks de texturas (ver "Texturas, criterios"): 565 tests, revisados y commiteados (`77dc3f7`). Después, en `feature/phase-3-collisions` (desde `feature/phase-3-textures`, sin ticket), Generate Collision (ver "Generar colisiones, criterios"): 581 tests, revisados y commiteados |
+| 3 Entornos, colisiones, texturas | `feature/phase-3-textures` (desde `feature/phase-2-trim-sheets`, sin ticket) | checks de texturas (ver "Texturas, criterios"): 565 tests, revisados y commiteados (`77dc3f7`). Después, en `feature/phase-3-collisions` (desde `feature/phase-3-textures`, sin ticket), Generate Collision (ver "Generar colisiones, criterios"): 581 tests, revisados y commiteados (`12e2e23`). Después, en `feature/phase-3-prefixes` (desde `feature/phase-3-collisions`, sin ticket), presupuesto de materiales y prefijos (ver "Prefijos y presupuesto de materiales, criterios"): 593 tests, revisados y commiteados |
 | 4 Topología y LOD avanzados | — | pendiente |
 | 5 Personajes y orgánico | — | pendiente |
 | 6 Comercial | — | pendiente |
@@ -554,6 +554,36 @@ En este equipo no está `test_assets/`, así que los casos con modelos reales (C
   - El WARNING de Generate LODs ya no deja un espacio doble.
 - Visto, sin arreglar: los LODs de CollinearQuad salen con 0 triángulos (el original solo tiene la cara degenerada) y avisan como desviados; la hoja de doble cara reparada avisa de UVs solapadas, porque sus dos caras comparten UV a propósito.
 
+### Prefijos y presupuesto de materiales, criterios (2026-12-23, rama `feature/phase-3-prefixes` desde `feature/phase-3-collisions`, sin ticket)
+
+Alcance elegido por el usuario: el número de materiales por asset contra un presupuesto, y los prefijos de nombre por motor. Son `SM_`/`SK_` en el asset, `M_`/`MI_` en sus materiales y `T_` en sus texturas, con un sufijo que encaja con lo que alimenta cada imagen. Cada criterio es un test en `tests/check_prefixes.py`.
+
+| # | Criterio |
+|---|---|
+| 1 | Con el perfil Unreal, un asset sin `SM_` avisa y su Fix lo renombra a `SM_<nombre>`. Sus colisiones, sus LODs hechos a mano y sus highs le siguen, igual que en el Fix de nombre. |
+| 2 | Un asset que deforma un Armature (modificador, o padre con tipo ARMATURE) pide `SK_`; una malla solo emparentada al esqueleto, sin deformar, es `SM_`. Un `SK_` estático pasa a `SM_` con el Fix, sin acumular prefijos. Los LODs y las colisiones no se juzgan: llevan el nombre de su asset. |
+| 3 | Un material sin `M_` ni `MI_` avisa, y su Fix le pone `M_`. Un material compartido por dos objetos se renombra una sola vez. |
+| 4 | Una textura cuyo nombre de archivo (o de imagen, si no tiene archivo) no empieza por `T_` avisa. El sufijo tiene que encajar con lo que alimenta: `_N` si es un Normal Map, `_D`/`_BC`/`_E` si es color, `_ORM`/`_R`/`_M`/`_AO`/`_H`/`_O` si es otro dato. La marca UDIM (`.1001`, `.<UDIM>`) no cuenta. No hay Fix, porque el nombre está en el archivo. |
+| 5 | Con los perfiles Unity, Godot y por defecto (sin `naming.prefixes`) no hay avisos de prefijo. |
+| 6 | Un asset que usa más materiales distintos que `materials.max_materials` avisa: cada uno es un draw call. Dos slots con el mismo material cuentan uno, y un slot sin caras no cuenta. El perfil por defecto pone 4, `mobile` 2 y `cinematic` 8. |
+
+- **Casos límite:**
+  - Si la imagen llega a tipos distintos de entrada, o a un node group, el sufijo no se juzga, igual que el espacio de color.
+  - Una imagen con el sufijo bien pero sin `T_` avisa solo del prefijo.
+- **Fuera de alcance:** renombrar archivos de textura en disco. `MI_` en Blender solo se acepta, no se pide: las instancias de material se crean en Unreal.
+
+Hecho, con los 6 criterios en `tests/check_prefixes.py` (12 tests; 14 controles negativos atrapados). 593 tests:
+- **Código:**
+  - El prefijo del asset va en `check_naming`, solo para el rol asset. Su Fix reutiliza `_rename_object`, así que colisiones, LODs hechos a mano y highs le siguen.
+  - El presupuesto, `M_` y `T_` van en `check_materials`. `_image_use` distingue ahora `normal` (llega a un Normal Map) de los otros datos; para el espacio de color sigue contando como dato.
+  - `SK_` sale de `obj.find_armature()`.
+- **Perfiles:** los nombres están en el perfil Unreal, que sigue la guía de estilo de Epic. Unity y Godot no tienen convención oficial, así que no los piden.
+- **Stress:** 64 de 64 casos como se esperaba.
+  - El fixture UDIM se llama ahora `T_PropUDIM_D`: sin sufijo, el caso, que prohíbe `materials`, daba un falso positivo, y la regla tenía razón.
+  - En la escena entera hay 524 avisos de prefijo (cada asset sin `SM_`, cientos de ellos instancias) y uno de presupuesto, en Materials64 (9 materiales).
+  - Showroom: OK.
+- **Controles:** el de "una vez por objeto" no se notaba, porque ningún objeto tenía el mismo material en dos slots, así que el fixture tiene ahora uno así. El de la marca UDIM solo se veía por casualidad en otro test, así que el test de "sin avisos" exige ahora exactamente los dos avisos esperados.
+- **Revisión:** ponytail sin recortes. Code-review, sin bugs. Un riesgo se cubre con un test: en Fix All, el Fix de patrón calcula su nombre al validar, y si corriera después del de prefijo lo quitaría. El prefijo se lee al aplicar el Fix, y un test de Fix All sobre `crate box.001` acaba en `SM_Crate_box_001`; con el nombre leído al validar, el control acaba en `SM_crate box.001`. Un Fix de material que ya no hace nada devuelve None: un clic suelto informa "Fix applied", y Fix All no lo cuenta.
 ### Generar colisiones, criterios (2026-12-23, rama `feature/phase-3-collisions` desde `feature/phase-3-textures`, sin ticket)
 
 Alcance elegido por el usuario: las cuatro formas (casco convexo, caja, cápsula, esfera). Se generan desde un asset en Object Mode o desde las caras seleccionadas en Edit Mode. El casco tiene un tope de vértices, `collision.max_hull_verts`, 32 por defecto. Cada criterio es un test en `tests/check_collisions.py`.
@@ -801,12 +831,12 @@ Cada arreglo tiene un test que falla sin él (comprobado) y se repitió el caso 
   - [x] Cajas, cápsulas y esferas ajustadas (UBX, UCP, USP), alineadas con los ejes locales.
   - [ ] Descomposición convexa con CoACD (MIT) o V-HACD (BSD) como binario o wheel opcional.
 - [x] Check de UCX convexo: Unreal rehace el casco convexo de cada UCX, así que uno cóncavo colisiona mal (`check_collisions`).
-- [ ] Texturas:
+- [x] Texturas:
   - [x] Potencia de 2 y resolución máxima según la plataforma (`materials.max_texture_size`).
   - [x] Non-Color en normal, ORM y roughness, y sRGB en Base Color y Emission, con Fix.
-  - [ ] Nombres `T_*_N/_D/_ORM` (va con los prefijos).
-- [ ] Materiales: número de materiales (cada uno es un draw call) contra un presupuesto, y slots sin caras.
-- [ ] Prefijos de nombre según el motor (`SM_`, `SK_`, `T_`, `M_`, `MI_`).
+  - [x] Nombres `T_*_N/_D/_ORM`, con el sufijo según lo que alimenta (perfil Unreal).
+- [x] Materiales: número de materiales (cada uno es un draw call) contra un presupuesto (`materials.max_materials`), y slots sin caras.
+- [x] Prefijos de nombre según el motor (`SM_`, `SK_`, `T_`, `M_`, `MI_`), en `naming.prefixes` del perfil Unreal.
 - [ ] Botón para activar el Mesh Analysis nativo (grosor, intersecciones, distorsión) en vez de reimplementarlo.
 
 ## Fase 4: topología y LOD avanzados
