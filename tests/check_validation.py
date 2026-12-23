@@ -392,6 +392,63 @@ for o in (*[bpy.data.objects[n] for n in seams], box, dent, hull, sheet, flipped
     bpy.data.objects.remove(o)
 bpy.data.scenes.remove(other_scene)
 
+# Transform Fix: a root's rotation and scale are applied; a child's own rotation is a moving part's pivot
+import numpy as np
+from blender_asset_validator.checks import transforms
+no_loc = dict(cfg, transforms={"check_location": False})
+def world_normals(o):
+    nm, mw, me = o.matrix_world.to_3x3().inverted().transposed(), o.matrix_world, o.data
+    return {(tuple(round(x, 4) for x in mw @ me.vertices[me.loops[li].vertex_index].co), tuple(round(x, 4) for x in mw @ p.center)):
+            tuple(round(x, 3) for x in (nm @ me.corner_normals[li].vector).normalized()) for p in me.polygons for li in p.loop_indices}
+def world_verts(o): return np.array([o.matrix_world @ v.co for v in o.data.vertices])
+root = make_mesh("ImportRoot", cube); unwrap_cube_uv(root)
+root.location, root.rotation_euler, root.scale = (2, 0, 0), (math.radians(-90), 0, 0), (0.034, 0.034, -0.034)  # an FBX root, mirrored
+root.data.normals_split_custom_set([(0.6, 0.0, 0.8)] * len(root.data.loops))
+pivot = make_mesh("SlidePivot", cube); pivot.parent, pivot.location, pivot.rotation_euler = root, (0, 5, 0), (0, math.radians(30), 0)
+static = make_mesh("StaticPart", cube); static.parent, static.location = root, (5, 0, 0)
+bolt = make_mesh("StaticBolt", cube); bolt.parent, bolt.location = static, (0, 0, 2)  # a grandchild: applied after its parent
+root_lod = make_mesh("ImportRoot_LOD1", cube)  # a LOD copies its asset's transform
+root_lod.location, root_lod.rotation_euler, root_lod.scale = root.location, root.rotation_euler, root.scale
+bpy.context.view_layer.update()
+before = {o.name: (world_verts(o), o.matrix_world.to_3x3().normalized()) for o in (root, pivot, static, bolt, root_lod)}
+normals_before = world_normals(root)
+res = transforms.check_transforms([root, pivot, static], no_loc)
+root_res = [r for r in res if r.object_name == "ImportRoot" and "unapplied" in r.message]
+pivot_res = [r for r in res if r.object_name == "SlidePivot" and "rotation" in r.message]
+check("transform Fix: a root's rotation and scale have one, a child's rotation none, with the pivot hint",
+      len(root_res) == 2 and all(r.fix for r in root_res) and len(pivot_res) == 1 and pivot_res[0].fix is None
+      and "pivot" in pivot_res[0].fix_hint, str([(r.object_name, r.message, bool(r.fix)) for r in res]))
+first, second = root_res[0].fix(), root_res[1].fix()
+bpy.context.view_layer.update()
+check("transform Fix: applied once, Fix All's second call does nothing", first and "3 child" in first and second is None, f"{first} / {second}")
+check("transform Fix: its LOD is applied with it, in place", "1 LOD" in first and root_lod.matrix_basis.to_3x3() == Matrix.Identity(3)
+      and np.abs(world_verts(root_lod) - before["ImportRoot_LOD1"][0]).max() < 1e-5, f"{first} {root_lod.matrix_basis}")
+check("transform Fix: the root has no rotation or scale and keeps its location",
+      root.matrix_basis.to_3x3() == Matrix.Identity(3) and tuple(root.location) == (2, 0, 0), str(root.matrix_basis))
+check("transform Fix: root and children stay where they were", all(np.abs(world_verts(o) - before[o.name][0]).max() < 1e-5 for o in (root, pivot, static)))
+check("transform Fix: the mirror's faces point out", sum(p.normal.dot(p.center) * p.area for p in root.data.polygons) > 0)
+normals_after = world_normals(root)
+check("transform Fix: custom normals keep their direction under the negative scale",
+      normals_after == normals_before, f"{sum(normals_after.get(k) == v for k, v in normals_before.items())}/{len(normals_before)}")
+check("transform Fix: a rotation-0 child and its rotation-0 child are applied too", static.matrix_basis.to_3x3() == Matrix.Identity(3)
+      and bolt.matrix_basis.to_3x3() == Matrix.Identity(3) and np.abs(world_verts(bolt) - before["StaticBolt"][0]).max() < 1e-5, f"{static.matrix_basis} {bolt.matrix_basis}")
+check("transform Fix: a rotated child keeps its world axes (the baked mirror may flip them), its scale applied",
+      all(abs(abs(pivot.matrix_world.to_3x3().normalized().col[i].dot(before["SlidePivot"][1].col[i])) - 1) < 1e-5 for i in range(3))
+      and all(abs(s - 1) < 1e-5 for s in pivot.scale), f"{pivot.matrix_world.to_3x3()} {tuple(pivot.scale)}")
+left = [(r.object_name, r.message) for r in transforms.check_transforms([root, pivot, static, bolt], no_loc) if "unapplied" in r.message]
+check("transform Fix: only the pivot's rotation is left", left == [("SlidePivot", "'SlidePivot' has unapplied rotation")], str(left))
+shared = make_mesh("SharedRoot", cube); shared.rotation_euler.x = 1
+twin = bpy.data.objects.new("Twin", shared.data); bpy.context.scene.collection.objects.link(twin)
+spun = make_mesh("SpunRoot", cube); spun.rotation_euler.x = 1; spun.keyframe_insert("rotation_euler")
+driven = make_mesh("DrivenRoot", cube); driven.scale.x = 2; driven.driver_add("rotation_euler", 0).driver.expression = "0.5"
+lib_src = make_mesh("LinkedRoot", cube); lib_src.scale.x = 2; lib_path = os.path.join(WORK, "lib.blend")
+bpy.data.libraries.write(lib_path, {lib_src}); bpy.data.objects.remove(lib_src)
+with bpy.data.libraries.load(lib_path, link=True) as (src, dst): dst.objects = ["LinkedRoot"]
+linked = dst.objects[0]; bpy.context.scene.collection.objects.link(linked)  # Apply raises on it: Fix All would stop
+check("transform Fix: none on a shared mesh, an animated, driven or linked root",
+      not [r for r in transforms.check_transforms([shared, spun, driven, linked], no_loc) if r.fix], str([r.object_name for r in transforms.check_transforms([shared, spun, driven, linked], no_loc) if r.fix]))
+for o in (root, pivot, static, bolt, root_lod, shared, twin, spun, driven, linked): bpy.data.objects.remove(o)
+
 # ---------- 3. Fix All ----------
 AV.validate()
 r = AV.fix_all()

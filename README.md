@@ -17,7 +17,7 @@ By default, each selected asset is exported to its own file, together with its L
 |---|---|
 | **Naming** | Objects or mesh data that do not match the configured regex (default: PascalCase) |
 | **Pivot** | Assets whose origin is further from their geometry than their own largest side (a pivot at the base or a corner is fine): the engine places and rotates them around that point |
-| **Transforms** | Unapplied location, rotation, or scale (a NaN one too); a warning on parented parts whose link the export drops (each asset in its own file, the parent not exported, or an Unreal LOD group in its place) |
+| **Transforms** | Unapplied location, rotation, or scale (a NaN one too); a warning on parented parts whose link the export drops (each asset in its own file, the parent not exported, or an Unreal LOD group in its place). Fix on a root that isn't animated or driven, isn't linked from a library and doesn't share its mesh: applies its rotation and scale, and its LODs' (custom normals kept, even under a negative scale). Its children stay in place and their scale is applied; a child with no rotation of its own gets its inherited rotation applied too, while a rotated child keeps its rotation (a moving part's pivot) and has no Fix |
 | **Size** | Assets whose largest side is under `geometry.min_size` (1 cm) or over `geometry.max_size` (1 km): wrong units or scale |
 | **Polycount** | Triangle count over the configured budget (default: 50 000) |
 | **Ngons** | Faces with more than 4 vertices |

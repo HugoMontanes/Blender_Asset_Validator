@@ -1,8 +1,11 @@
-from typing import List
+from functools import partial
+from typing import List, Optional
 
 import bpy
 import numpy as np
+from mathutils import Matrix
 
+from ..core.mesh_utils import read_array
 from ..core.registry import register_check
 from ..core.result import CheckResult, Severity
 from ..core.roles import role
@@ -74,25 +77,18 @@ def check_transforms(objects: List[bpy.types.Object], config: dict) -> List[Chec
                     check_name="transforms",
                 ))
 
-        if cfg.get("check_rotation", True):
-            if obj.rotation_mode == "QUATERNION":
-                q = obj.rotation_quaternion
-                not_identity = not (abs(q.w - 1.0) <= rot_thr and all(abs(v) <= rot_thr for v in (q.x, q.y, q.z)))
-            elif obj.rotation_mode == "AXIS_ANGLE":
-                aa = obj.rotation_axis_angle
-                not_identity = not abs(aa[0]) <= rot_thr
-            else:
-                rot = obj.rotation_euler
-                not_identity = not all(abs(v) <= rot_thr for v in rot)
-
-            if not_identity:
-                results.append(CheckResult(
-                    severity=Severity.ERROR,
-                    message=f"'{obj.name}' has unapplied rotation",
-                    object_name=obj.name,
-                    fix_hint="Object > Apply > Rotation  (Ctrl+A → Rotation)",
-                    check_name="transforms",
-                ))
+        fix = partial(_apply_transforms, obj, rot_thr) if obj.parent is None and _fixable(obj) else None
+        if cfg.get("check_rotation", True) and _rotated(obj, rot_thr):
+            results.append(CheckResult(
+                severity=Severity.ERROR,
+                message=f"'{obj.name}' has unapplied rotation",
+                object_name=obj.name,
+                fix_hint="Object > Apply > Rotation  (Ctrl+A → Rotation)" if obj.parent is None else
+                         "A child's rotation is usually the pivot of a moving part: keep it and rebuild the hierarchy "
+                         "in the engine, or apply it (Ctrl+A → Rotation) if the part doesn't move",
+                check_name="transforms",
+                fix=fix,
+            ))
 
         if cfg.get("check_scale", True):
             scale = obj.scale
@@ -104,6 +100,62 @@ def check_transforms(objects: List[bpy.types.Object], config: dict) -> List[Chec
                     object_name=obj.name,
                     fix_hint="Object > Apply > Scale  (Ctrl+A → Scale)",
                     check_name="transforms",
+                    fix=fix,
                 ))
 
     return results
+
+
+def _rotated(obj, thr) -> bool:
+    if obj.rotation_mode == "QUATERNION":
+        q = obj.rotation_quaternion
+        return not (abs(q.w - 1.0) <= thr and all(abs(v) <= thr for v in (q.x, q.y, q.z)))
+    if obj.rotation_mode == "AXIS_ANGLE":
+        return not abs(obj.rotation_axis_angle[0]) <= thr
+    return not all(abs(v) <= thr for v in obj.rotation_euler)
+
+
+def _fixable(obj) -> bool:
+    """Apply refuses a mesh other objects share or linked data (raising), and an animation or driver would put
+    the transform back on the baked mesh."""
+    ad = obj.animation_data
+    return (obj.type == "MESH" and obj.data.users == 1 and obj.is_editable and obj.data.is_editable
+            and not (ad and (ad.action or ad.drivers or ad.nla_tracks)))
+
+
+def _apply_transforms(obj, rot_thr) -> Optional[str]:
+    """Fix for a root's rotation and scale; Apply keeps its children in place by handing them both. A child with
+    no rotation of its own shared the root's axes, so its inherited one is applied too; a rotated one is a pivot."""
+    if obj.matrix_basis.to_3x3() == Matrix.Identity(3):
+        return None  # Fix All calls it again for the scale result
+    descendants = obj.children_recursive  # parents first: applying one hands its transform to its own children
+    unrotated = {child for child in descendants if not _rotated(child, rot_thr)}
+    _apply(obj, rotation=True)
+    children = sum(_apply(child, rotation=child in unrotated) for child in descendants if _fixable(child))
+    lods = sum(_apply(lod, rotation=True) for lod in lods_of(obj) if _fixable(lod))  # copies of its transform: left, they block the export
+    extra = [f"{n} {what}" for n, what in ((children, "child(ren)"), (lods, "LOD(s)")) if n]
+    return f"applied the rotation and scale of '{obj.name}'" + (f" and of {' and '.join(extra)}" if extra else "")
+
+
+def _apply(obj, rotation: bool) -> bool:
+    baked = obj.matrix_basis.to_3x3() if rotation else Matrix.Diagonal(obj.scale)
+    if baked == Matrix.Identity(3):
+        return False
+    mesh = obj.data
+    custom = mesh.has_custom_normals
+    if custom:  # under a negative scale Apply reads them in the flipped corners' space (measured: 0 of 24 kept)
+        normals = read_array(mesh.corner_normals, "vector", 3) @ np.array(baked.inverted_safe())
+        normals /= np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-12)  # unnormalized, the setter skews them (0.6 came back 0.707)
+        old = _corner_keys(mesh)
+    with bpy.context.temp_override(object=obj, active_object=obj, selected_objects=[obj], selected_editable_objects=[obj]):
+        bpy.ops.object.transform_apply(location=False, rotation=rotation, scale=True)
+    if custom:
+        order = np.argsort(old)
+        mesh.normals_split_custom_set(normals[order[np.searchsorted(old[order], _corner_keys(mesh))]].tolist())
+    return True
+
+
+def _corner_keys(mesh) -> np.ndarray:
+    """One key per corner, its face and vertex: the flip under a negative scale reorders corners inside a face."""
+    face = np.repeat(np.arange(len(mesh.polygons)), read_array(mesh.polygons, "loop_total", dtype=np.int64))
+    return face * len(mesh.vertices) + read_array(mesh.loops, "vertex_index", dtype=np.int64)
