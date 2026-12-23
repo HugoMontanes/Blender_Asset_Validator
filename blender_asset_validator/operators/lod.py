@@ -3,6 +3,7 @@ import bpy
 from . import ObjectModeOnly
 from ..core.engine import load_config
 from ..core.mesh_utils import repair_invalid
+from ..core.roles import LOD_MARKER
 from ..operations.lod import STRAY, generate_lods, lods_of
 from ..ui.redraw import redraw_view3d
 from .uvs import asset_meshes
@@ -26,7 +27,7 @@ class ASSET_VALIDATOR_OT_generate_lods(ObjectModeOnly, bpy.types.Operator):
         created = generate_lods(objects, config)
         print("\n".join(created))
 
-        lods = [lod for obj in objects for lod in lods_of(obj)]
+        lods = [lod for obj in objects for lod in lods_of(obj) if lod.get(LOD_MARKER)]  # not the hand-made ones
         strayed = [lod.name for lod in lods if STRAY in lod]
         notes = [line for line in created if not line.startswith("Generated")]  # skipped meshes, lost shape keys
         if strayed:

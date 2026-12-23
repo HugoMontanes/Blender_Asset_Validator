@@ -1,11 +1,34 @@
 from typing import List
 
 import bpy
+import numpy as np
 
 from ..core.registry import register_check
 from ..core.result import CheckResult, Severity
 from ..core.roles import role
 from ..operations.lod import lods_of
+
+
+@register_check(roles=("asset",))
+def check_pivot(objects: List[bpy.types.Object], config: dict) -> List[CheckResult]:
+    """The origin further from the bounding box than the object's largest side: the engine places,
+    rotates and scales it around a point off the asset (a pivot at its base or a corner is fine)."""
+    results = []
+    for obj in objects:
+        corners = np.array(obj.bound_box)  # object space: the origin is (0, 0, 0)
+        gap = float(np.linalg.norm(np.maximum(np.maximum(corners.min(0), -corners.max(0)), 0) * np.abs(obj.scale)))
+        size = max(obj.dimensions)
+        if gap > size:
+            results.append(CheckResult(
+                severity=Severity.WARNING,
+                message=f"'{obj.name}' has its origin {gap:.3g} m from its geometry ({size:.3g} m across): "
+                        "the engine places and rotates it around that point",
+                object_name=obj.name,
+                fix_hint="Object > Set Origin > Origin to Geometry (or to the 3D cursor at its base), then Alt+G: "
+                         "the asset moves to the world origin and its location stays applied",
+                check_name="pivot",
+            ))
+    return results
 
 
 @register_check(roles=("asset", "lod", "collision"), whole_set=True)  # a collision must sit where its mesh does; parents in the set

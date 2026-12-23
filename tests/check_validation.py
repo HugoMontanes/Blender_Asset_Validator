@@ -334,6 +334,64 @@ check("sockets: none or a plain Empty above it is warned, one on its mesh isn't"
       sorted(x.object_name for x in r) == ["SOCKET_OnEmpty", "SOCKET_Orphan"], str([x.message for x in r]))
 for o in (nanv, nant, flat, swatch, slots, dots, screw, km, past, orphan, held, on_empty, rig): bpy.data.objects.remove(o)
 
+# Last stress gaps: the Mirror's open seam, concave UCX, a far pivot, hand-made LODs
+def half_cylinder(shift):
+    def fill(bm):
+        bmesh.ops.create_cone(bm, cap_ends=True, segments=24, radius1=0.5, radius2=0.5, depth=1)
+        bmesh.ops.delete(bm, geom=[v for v in bm.verts if v.co.x < -1e-4], context="VERTS")
+        bmesh.ops.translate(bm, vec=(shift, 0, 0), verts=bm.verts[:])
+    return fill
+seams = {}
+for name, shift, merge in (("SeamOpen", 0, False), ("SeamMerged", 0, True), ("SeamGap", 0.2, False)):
+    o = make_mesh(name, half_cylinder(shift)); unwrap_cube_uv(o)
+    o.modifiers.new("Mirror", "MIRROR").use_mirror_merge = merge
+    seams[name] = [x for x in found([o], "modifiers") if "Merge off" in x.message]
+check("mirror: vertices on the plane without Merge warn; with Merge or off the plane, not",
+      [n for n, r in seams.items() if r] == ["SeamOpen"] and seams["SeamOpen"][0].severity == Severity.WARNING, str({n: [x.message for x in r] for n, r in seams.items()}))
+ucx_cfg = dict(cfg, roles={"collision": r"^UCX_(?P<owner>.+?)(_\d+)?$"})
+box = make_mesh("Box", cube); unwrap_cube_uv(box)
+dent = make_mesh("UCX_Box_01", lambda bm: (cube(bm), bmesh.ops.translate(bm, vec=(-0.4, -0.4, -0.4), verts=[v for v in bm.verts if min(v.co) > 0])), mat=False, uv=False)
+hull = make_mesh("UCX_Box_02", cube, mat=False, uv=False)
+sheet = make_mesh("UCX_Box_03", lambda bm: (cube(bm), bmesh.ops.delete(bm, geom=[f for f in bm.faces if f.normal.z > 0.5], context="FACES_ONLY")), mat=False, uv=False)
+flipped = make_mesh("UCX_Box_04", lambda bm: (cube(bm), bmesh.ops.reverse_faces(bm, faces=bm.faces[:1])), mat=False, uv=False)
+concave = {x.object_name for x in found([dent, hull, sheet, flipped], "collisions", ucx_cfg) if "concave" in x.message}
+check("UCX: a dented box is concave; a box, an open box and a box with a flipped face aren't", concave == {"UCX_Box_01"}, str(concave))
+from mathutils import Matrix
+far = make_mesh("FarPivot", cube); unwrap_cube_uv(far); far.data.transform(Matrix.Translation((10000, 0, 0)))
+corner = make_mesh("CornerPivot", cube); unwrap_cube_uv(corner); corner.data.transform(Matrix.Translation((0.5, 0.5, 0.5)))
+pivots = {x.object_name for x in found([far, corner, box], "pivot")}
+check("pivot: 10 km from its geometry warns; at a corner or inside, not", pivots == {"FarPivot"}, str(pivots))
+from blender_asset_validator.operations import lod as lod_ops_
+rock_a = make_mesh("RockA", cube); unwrap_cube_uv(rock_a)
+rock_lod = make_mesh("RockA_LOD1", cube); unwrap_cube_uv(rock_lod)
+lone = make_mesh("Wall_LOD1", cube); unwrap_cube_uv(lone)
+check("manual LOD: <asset>_LOD1 next to its asset is its LOD 1", roles.role(rock_lod, cfg) == "lod" and roles.lod_source(rock_lod) == rock_a
+      and lod_ops_.lods_of(rock_a) == [rock_lod], f"{roles.role(rock_lod, cfg)} {roles.lod_source(rock_lod)} {lod_ops_.lods_of(rock_a)}")
+check("manual LOD: with no such asset it's an asset", roles.role(lone, cfg) == "asset")
+unreal_cfg = dict(cfg, lod=dict(cfg["lod"], export_target="unreal"))
+check("manual LOD: exported in its asset's file", rock_lod in export_mod._parts(rock_a, unreal_cfg))
+pointer = rock_lod.as_pointer()  # read by pointer: a deleted LOD would crash every later line
+lines = lod_ops_.generate_lods([rock_a], cfg)
+kept = bpy.data.objects.get("RockA_LOD1")
+check("manual LOD: Generate LODs keeps it and skips the asset, saying so", kept is not None and kept.as_pointer() == pointer
+      and [o.name for o in lod_ops_.lods_of(rock_a)] == ["RockA_LOD1"] and any("hand-made" in l for l in lines), str(lines))
+rock_lod = kept or make_mesh("RockA_LOD1", cube)
+other_scene = bpy.data.scenes.new("Elsewhere")
+elsewhere = bpy.data.objects.new("RockA_LOD2", make_mesh("Tmp", cube).data); other_scene.collection.objects.link(elsewhere)
+bpy.data.objects.remove(bpy.data.objects["Tmp"])
+check("manual LOD: one in another scene isn't this scene's asset's", lod_ops_.lods_of(rock_a) == [rock_lod], str(lod_ops_.lods_of(rock_a)))
+from blender_asset_validator.operations import decimate as decimate_
+check("manual LOD: the polycount Fix decimates a hand-made LOD",
+      decimate_.fix_polycount(rock_lod, dict(cfg, geometry=dict(cfg["geometry"], max_triangles=4))) is not None)
+imported = make_mesh("rock.001", cube); imported_lod = make_mesh("rock.001_LOD1", cube)
+fix = [r for r in naming.check_naming([imported], cfg) if r.object_name == "rock.001" and r.fix][0]
+fix.fix()
+check("manual LOD: the naming Fix renames it with its asset", (imported.name, imported_lod.name) == ("Rock_001", "Rock_001_LOD1")
+      and roles.lod_source(imported_lod) == imported, f"{imported.name} {imported_lod.name}")
+for o in (*[bpy.data.objects[n] for n in seams], box, dent, hull, sheet, flipped, far, corner, rock_a, rock_lod, lone, elsewhere, imported, imported_lod):
+    bpy.data.objects.remove(o)
+bpy.data.scenes.remove(other_scene)
+
 # ---------- 3. Fix All ----------
 AV.validate()
 r = AV.fix_all()

@@ -8,7 +8,7 @@ from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 
 from ..core.mesh_utils import bake_mesh, read_array, scene_depsgraph, to_world
-from ..core.roles import LOD_LEVEL as _LEVEL, LOD_MARKER as _MARKER, LOD_SLOT, LOD_SOURCE as _SOURCE, is_lod
+from ..core.roles import LOD_LEVEL as _LEVEL, LOD_MARKER as _MARKER, LOD_SLOT, LOD_SOURCE as _SOURCE, is_lod, lod_level, lod_source
 from ..core.steps import APPROVED
 from .cleanup import delete_loose, fix_degenerate_faces, fix_normals
 from .topology import Surface, topology_settings, transfer_normals, clean_bmesh, feature_verts
@@ -21,11 +21,10 @@ _PROTECTED_WEIGHT = 0.001
 
 
 def lods_of(obj: bpy.types.Object) -> List[bpy.types.Object]:
-    """LOD copies generated from `obj`, ordered LOD1, LOD2, ..."""
-    return sorted(
-        (o for o in bpy.data.objects if o.get(_SOURCE) == obj and is_lod(o)),
-        key=lambda o: o.get(_LEVEL, 0),
-    )
+    """`obj`'s LODs, generated or hand-made (<name>_LOD<n>), ordered LOD1, LOD2, ..."""
+    hand_made = f"{obj.name}_LOD"  # the name test first: the regex on every object made this 4x slower
+    return sorted((o for o in bpy.data.objects if (o.get(_SOURCE) == obj and is_lod(o))
+                   or (o.name.startswith(hand_made) and lod_source(o) == obj)), key=lod_level)
 
 
 def generate_lods(objects: List[bpy.types.Object], config: dict) -> List[str]:
@@ -61,6 +60,10 @@ def _generate_lods(objects: List[bpy.types.Object], config: dict, work: bpy.type
     max_deviation = cfg.get("max_deviation", 1.0)
 
     sources = [obj for obj in objects if not is_lod(obj)]  # don't generate LODs of LODs
+    hand_made = {obj: [o.name for o in lods_of(obj) if not o.get(_MARKER)] for obj in sources}
+    created += [f"Skipped '{obj.name}': it has hand-made LODs ({', '.join(names)}); delete or rename them to generate new ones"
+                for obj, names in hand_made.items() if names]
+    sources = [obj for obj in sources if not hand_made[obj]]
     # Old LODs go first and new ones join the scene last: each change to the scene's objects made the next
     # source's evaluation rebuild the whole scene graph, parts squared on a many-part asset.
     # shortcut: an error on one source leaves the later ones without LODs (they regenerate); keep the old ones if it bites

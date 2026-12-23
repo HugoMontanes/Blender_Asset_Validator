@@ -2,11 +2,13 @@ import re
 from functools import partial
 from typing import List
 
+import bmesh
 import bpy
 
 from ..core.registry import register_check
 from ..core.result import CheckResult, Severity
-from ..core.roles import bake_base, collision_owner, collisions_of, high_owner, highs_of, renamed_collision, role
+from ..operations.lod import lods_of
+from ..core.roles import LOD_MARKER, bake_base, collision_owner, collisions_of, high_owner, highs_of, renamed_collision, role
 
 
 @register_check
@@ -56,14 +58,18 @@ def _free(name: str, taken) -> str:
 
 
 def _rename_object(obj, name: str, config: dict) -> str:
-    """The collisions and highs named after obj follow it, or they'd lose their asset."""
+    """The collisions, highs and hand-made LODs named after obj follow it, or they'd lose their asset."""
     old, old_base = obj.name, bake_base(obj, config)
     followers = [(c, None) for c in collisions_of(obj, config)] + [(h, old_base) for h in highs_of(obj, config)]
+    lods = [lod for lod in lods_of(obj) if not lod.get(LOD_MARKER)]  # generated ones point at obj, whatever its name
     obj.name = _free(name, bpy.data.objects)
     for other, base in followers:
         other.name = (bake_base(obj, config) + other.name[len(base):] if base is not None
                       else renamed_collision(other, obj.name, config))
-    return f"renamed '{old}' to '{obj.name}'" + (f" and {len(followers)} object(s) named after it" if followers else "")
+    for lod in lods:
+        lod.name = obj.name + lod.name[len(old):]
+    moved = len(followers) + len(lods)
+    return f"renamed '{old}' to '{obj.name}'" + (f" and {moved} object(s) named after it" if moved else "")
 
 
 def _rename_data(obj, compiled) -> str:
@@ -90,7 +96,37 @@ def check_collisions(objects: List[bpy.types.Object], config: dict) -> List[Chec
                 fix_hint=f"Rename it after its mesh (pattern: {config.get('roles', {}).get('collision')})",
                 check_name="collisions",
             ))
+        empty = _concave_share(obj.data)
+        if empty > 0.01:
+            results.append(CheckResult(
+                severity=Severity.WARNING,
+                message=f"Collision '{obj.name}' is concave ({empty:.0%} of its convex hull is empty): Unreal collides "
+                        "with the hull, so things stop in mid-air over the dents",
+                object_name=obj.name,
+                fix_hint="Split it into convex pieces, one UCX_ mesh each (UCX_Name_01, UCX_Name_02...)",
+                check_name="collisions",
+            ))
     return results
+
+
+def _concave_share(mesh: bpy.types.Mesh) -> float:
+    """How much of the convex hull a closed mesh leaves empty (0 = convex); 0 for an open one, which has no volume."""
+    bm = bmesh.new()
+    bm.from_mesh(mesh)
+    hull = bmesh.new()
+    try:
+        if not bm.faces or not all(e.is_manifold for e in bm.edges):
+            return 0.0
+        bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])  # a flipped face would subtract its share of the volume
+        volume = abs(bm.calc_volume())
+        for v in bm.verts:
+            hull.verts.new(v.co)
+        bmesh.ops.convex_hull(hull, input=hull.verts[:])
+        hull_volume = abs(hull.calc_volume())
+        return 1 - volume / hull_volume if hull_volume > 0 else 0.0
+    finally:
+        bm.free()
+        hull.free()
 
 
 @register_check(roles=("socket",))

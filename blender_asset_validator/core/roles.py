@@ -14,19 +14,40 @@ LOD_LEVEL = "asset_validator_lod_level"
 LOD_SLOT = "asset_validator_lod_object_{}"  # on the source, per level: the LOD object generate_lods made
 
 
+_HAND_MADE = re.compile(r"(?P<owner>.+)_LOD(?P<level>[1-9]\d*)$")
+
+
 def is_lod(obj: bpy.types.Object) -> bool:
     """A LOD generate_lods made, renamed or not, but not a copy of one: a copy keeps its properties, and
     regenerating the LODs deleted the user's copies with them. The source points back at the one it made
-    (Blender doesn't repoint that at a copy); LODs from before the back pointer count as made."""
+    (Blender doesn't repoint that at a copy); LODs from before the back pointer count as made. Or a hand-made one."""
     if not obj.get(LOD_MARKER, False):
-        return False
+        return hand_made_lod(obj) is not None
     source, slot = obj.get(LOD_SOURCE), LOD_SLOT.format(obj.get(LOD_LEVEL, 0))
     return source is None or slot not in source or source[slot] == obj
 
 
+def hand_made_lod(obj: bpy.types.Object):
+    """(source, level) of a mesh named <asset>_LOD<n> with that asset mesh in the scene, else None."""
+    scene = bpy.context.scene.objects  # both in this scene: lods_of looks through every object in the file
+    match = _HAND_MADE.match(obj.name) if obj.type == "MESH" and not obj.get(LOD_MARKER, False) and scene.get(obj.name) == obj else None
+    source = scene.get(match["owner"]) if match else None
+    if source is None or source.type != "MESH" or is_lod(source):
+        return None
+    return source, int(match["level"])
+
+
 def lod_source(obj: bpy.types.Object):
-    """The source object of a LOD generate_lods made, else None."""
+    """The source object of a LOD, else None."""
+    if not obj.get(LOD_MARKER, False):
+        hand_made = hand_made_lod(obj)
+        return hand_made[0] if hand_made else None
     return obj.get(LOD_SOURCE) if is_lod(obj) else None
+
+
+def lod_level(obj: bpy.types.Object) -> int:
+    hand_made = hand_made_lod(obj)  # None for a generated one
+    return hand_made[1] if hand_made else obj.get(LOD_LEVEL, 0)
 
 
 def role(obj: bpy.types.Object, config: dict) -> str:

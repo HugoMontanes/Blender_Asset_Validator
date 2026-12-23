@@ -3,7 +3,7 @@ from typing import Optional
 import bpy
 
 from ..core.mesh_utils import evaluated_triangle_count
-from ..core.roles import is_lod
+from ..core.roles import LOD_MARKER, is_lod
 
 _MODIFIER_NAME = "AssetValidator_Decimate"
 
@@ -20,8 +20,8 @@ def fix_polycount(obj: bpy.types.Object, config: dict) -> Optional[str]:
     """Fixer for check_polycount. Sizes a Decimate modifier against the
     evaluated (modifiers-applied) triangle count, so re-validation — which
     also reads the evaluated mesh — actually sees the reduction."""
-    if is_lod(obj):
-        return None  # LOD copies carry their own hand-picked ratio — don't compound it
+    if is_lod(obj) and obj.get(LOD_MARKER):
+        return None  # generated LODs carry their own hand-picked ratio — don't compound it; hand-made ones don't
 
     budget = config.get("geometry", {}).get("max_triangles", 50000)
     tri_count = evaluated_triangle_count(obj)

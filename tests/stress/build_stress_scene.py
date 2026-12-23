@@ -16,7 +16,7 @@ import time
 import bmesh
 import bpy
 import numpy as np
-from mathutils import Vector
+from mathutils import Matrix, Vector
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
@@ -227,8 +227,7 @@ def row_modifiers(row):
         bm, geom=[v for v in bm.verts if v.co.x < -1e-4], context="VERTS")))
     m = half.modifiers.new("Mirror", "MIRROR")
     m.use_clip, m.use_mirror_merge = False, False
-    row.add(half, "Half a cylinder + Mirror without Merge: the exported mesh is open down the middle",
-            gap="No check finds the doubled centre vertices the Mirror leaves, not even on the exported mesh")
+    row.add(half, "Half a cylinder + Mirror without Merge: the exported mesh is open down the middle", expect=["modifiers"])
 
     cutter = from_bm("BooleanCutter", cyl(32, 2.0, 0.3), mat=None)
     cutter.display_type = "WIRE"
@@ -454,9 +453,9 @@ def row_environment(row):
 
     row.add(from_bm("Screw1mm", cyl(12, 0.003, 0.001)), "A 1 mm screw: scale off by 100 (cm vs m)?", expect=["size"])
     far = from_bm("FarFromOrigin", cube(1.0))
-    far.data.transform(((1, 0, 0, 10000), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1)))
+    far.data.transform(Matrix.Translation((10000, 0, 0)))  # a tuple of rows is read as columns: it moved nothing
     row.add(far, "Location applied, but the geometry sits 10 km from the pivot", place=False,
-            gap="Pivot far from the geometry (and float precision at 10 km) isn't reported once location is applied")
+            expect=["pivot"])
     far.location = (-10000 + row.x, row.y, 0)
     row.x += 2.5
 
@@ -643,14 +642,14 @@ def row_pipeline(row):
 
     crate = from_bm("Crate", cube(1.0))
     concave = from_bm("UCX_Crate_01", lambda bm: (bmesh.ops.create_cube(bm, size=1.1), bmesh.ops.translate(
-        bm, vec=(0, 0, -0.4), verts=[v for v in bm.verts if v.co.x > 0 and v.co.z > 0])), mat=None)
+        bm, vec=(-0.4, -0.4, -0.4), verts=[v for v in bm.verts if min(v.co) > 0])), mat=None)  # a corner pushed in: a dent
     rotated = from_bm("UCX_Crate_02", cube(0.5), mat=None)
     rotated.rotation_euler.z = math.radians(20)
     for c in (concave, rotated):
         c.display_type = "WIRE"
     row.add(crate, "Crate + a concave UCX (Unreal rebuilds it convex) + a UCX with unapplied rotation",
-            expect=["transforms"], extra=[concave, rotated], select=["Crate", "UCX_Crate_01", "UCX_Crate_02"],
-            gap="A concave UCX collides wrong in Unreal; no convexity check yet (phase 3)", tools=["validate", "export"])
+            expect=["transforms", "collisions"], extra=[concave, rotated], select=["Crate", "UCX_Crate_01", "UCX_Crate_02"],
+            tools=["validate", "export"])
     row.add(from_bm("UCX_Ghost_01", cube(1.0), mat=None), "A UCX named after a mesh that doesn't exist", expect=["collisions"])
 
     lamp = from_bm("Lamp", cyl(16, 1.5, 0.1))
@@ -665,9 +664,8 @@ def row_pipeline(row):
     manual = rock("RockManual", 4)
     manual_lod = rock("RockManual_LOD1", 3)
     manual_lod.location.x = 2.4
-    row.add(manual, "Artist-made LOD named RockManual_LOD1 (no add-on marker): exported as a separate asset?",
-            extra=[manual_lod], select=["RockManual", "RockManual_LOD1"], tools=["validate", "export"],
-            gap="Hand-made _LODn meshes aren't recognised as LODs: Unreal/Unity export them as separate assets")
+    row.add(manual, "Artist-made LOD named RockManual_LOD1 (no add-on marker): a LOD, exported in RockManual's file",
+            extra=[manual_lod], select=["RockManual", "RockManual_LOD1"], tools=["validate", "export"])  # its export grouping is tested in check_validation
 
 
 # --------------------------------------------------------------------------------------------- 10
