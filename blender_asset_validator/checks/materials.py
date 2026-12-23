@@ -1,3 +1,4 @@
+from functools import partial
 from pathlib import Path
 from typing import List
 
@@ -47,6 +48,7 @@ def check_materials(objects: List[bpy.types.Object], config: dict) -> List[Check
                     check_name="materials",
                 ))
 
+        uses = {}  # image -> what its Color feeds, over every node of every slot: each image judged once
         for slot_idx, slot in enumerate(obj.material_slots):
             if slot.material is None:
                 results.append(CheckResult(
@@ -80,6 +82,7 @@ def check_materials(objects: List[bpy.types.Object], config: dict) -> List[Check
                     continue
 
                 image = node.image
+                uses.setdefault(image, set()).update(_image_use(node))
                 if image.packed_file:
                     continue
 
@@ -106,5 +109,56 @@ def check_materials(objects: List[bpy.types.Object], config: dict) -> List[Check
                         fix_hint="Relink the texture file or pack it into the blend file",
                         check_name="materials",
                     ))
+        results += _texture_results(obj, uses, cfg.get("max_texture_size", 0))
 
     return results
+
+
+def _texture_results(obj, uses: dict, max_size: int) -> list:
+    results = []
+    def warn(message, hint, fix=None):
+        results.append(CheckResult(severity=Severity.WARNING, message=f"'{obj.name}': {message}", object_name=obj.name,
+                                   fix_hint=hint, check_name="materials", fix=fix))
+    for image, kinds in uses.items():
+        w, h = image.size
+        if w and h and (w & (w - 1) or h & (h - 1)):
+            warn(f"image '{image.name}' is {w}×{h}: a side that isn't a power of 2 gets no mipmaps or streaming"
+                 " in the engine",
+                 "Resize it to powers of 2 (e.g. 1024×1024 or 2048×1024) in an image editor")
+        if max_size and max(w, h) > max_size:
+            warn(f"image '{image.name}' is {w}×{h}, over the profile's {max_size} px (materials.max_texture_size)",
+                 f"Export it at {max_size} px or less")
+        space = image.colorspace_settings  # both kinds, or a node group: not judged
+        if kinds == {"data"} and not space.is_data:
+            warn(f"image '{image.name}' feeds a data input (normal, roughness, mask) but its Color Space is {space.name}, "
+                 "not Non-Color: it shades wrong", "Fix sets its Color Space to Non-Color",
+                 partial(_set_colorspace, image, "Non-Color"))
+        elif kinds == {"color"} and space.is_data:
+            warn(f"image '{image.name}' feeds a colour input (Base Color, Emission) but its Color Space is {space.name}, "
+                 "not sRGB: it looks washed out", "Fix sets its Color Space to sRGB",
+                 partial(_set_colorspace, image, "sRGB"))
+    return results
+
+
+def _set_colorspace(image, name: str) -> str:
+    image.colorspace_settings.name = name
+    return f"set image '{image.name}' to {name}"
+
+
+def _image_use(node) -> set:
+    """What the Image Texture's Color feeds: "data" (a value or vector input, also past a Normal Map), "color" (any
+    other shader input), None (a node group: unknown)."""
+    kinds, seen, todo = set(), set(), [node.outputs["Color"]]
+    while todo:
+        for link in todo.pop().links:
+            to, socket = link.to_node, link.to_socket
+            if to.type == "GROUP":
+                kinds.add(None)
+            elif socket.type in ("VALUE", "VECTOR"):
+                kinds.add("data")
+            elif any(o.type == "SHADER" for o in to.outputs):
+                kinds.add("color")
+            elif to.name not in seen:  # Mix, Hue/Saturation, Separate Color, Normal Map, Reroute: follow what it feeds
+                seen.add(to.name)
+                todo += list(to.outputs)
+    return kinds

@@ -9,5 +9,8 @@
     "texture_size": 4096,
     "texel_density": 1024,
     "min_island_gap_px": 16
+  },
+  "materials": {
+    "max_texture_size": 8192
   }
 }

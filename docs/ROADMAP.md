@@ -55,7 +55,7 @@ Documento para retomar el trabajo desde cualquier chat o dispositivo. Al empezar
 | 0 Cimientos | `feature/phase-0-foundations` | hecha, revisada, testeada (234 tests) y commiteada. Falta: que el usuario pruebe el último zip en su escena y verificar en motor. Arreglos de las pruebas con el Makarov en `bugfix/hard-surface-normals-and-lods` (252 tests) |
 | 1 UVs y texel density | `feature/phase-1-uvs` (desde `bugfix/hard-surface-normals-and-lods`, sin ticket) | hecha, revisada (`/ponytail-review`, `/code-review`), testeada (319 tests) y commiteada. Falta: probarla con interfaz en tu escena y revisar el panel (ver "Siguiente paso" en la fase 1) |
 | 2 Hard surface | `feature/phase-2-hard-surface` (desde `feature/phase-1-uvs`, sin ticket) | primera parte (Hard Surface Prep, Bevel, check de mid-poly) commiteada en `f82c897`. Segunda parte, el bake helper (rol `high`, Bake Normals, Export Bake Pairs), y `--jobs` en el CLI: testeados (368 tests; `check_scene` falla con la escena actual, ver notas) y commiteados el 2026-10-29 sin revisar, a petición del usuario. El 2026-11-03 se revisaron (10 hallazgos, 7 arreglados) y se arregló el solape de UVs con islas lejanas: 379 tests, revisado y commiteado el 2026-11-04 (`7c31cc2`). El mismo día: Auto Unwrap y Prep modales con Esc, y los tres bugs conocidos de Prep arreglados (385 tests), revisados y commiteados (`ffbf5d9`). Después, en `feature/showroom` (desde esa rama, sin ticket): pruebas con BlenderSuitTest_01, el arreglo del crash por mallas corruptas, los LODs sin caras duplicadas y el showroom (ver "Pruebas con BlenderSuitTest_01 y showroom"): 395 tests, revisado y commiteado en esa rama. En el repo solo va el script del showroom: el `.blend` y la normal map se regeneran. Lo siguiente está en "Siguiente paso" de la segunda parte. El 2026-11-05, en `feature/phase-2-subd-high` (desde `feature/showroom`, sin ticket): Make SubD High y el arreglo de Bake Normals con materiales con normal map (ver "Tercera parte"), testeados (435 tests; `check_scene` sale con SKIP porque en este equipo no está `Addon_Test.blend`) y revisados. Zip reconstruido e instalado en un perfil aislado; commiteado el mismo día. Después, en `bugfix/run2-findings` (sin ticket), los arreglos 1-3 del run 2, comprobados con el run 3 (444 tests). Luego, el stress test (`tests/stress/`) y el arreglo de sus cuelgues, fusionados en esta rama desde `bugfix/stress-hangs` (456 tests; ver "Cuelgues del stress test arreglados"). Después, `uv_layout` deja de juzgar densidad y stretch en las islas de materiales tiling/trim (límites conocidos: una isla con una sola cara trim cuenta entera como tiling, y `tiling_materials` es de subcadena, así que `Trimmed_Armor` coincide con `trim`). El 2026-12-22, los dos falsos positivos o huecos que quedaban del stress (CrateGolden y BooleanUnapplied): 463 tests, revisados y commiteados. Después, en `bugfix/stress-tools` (sin ticket), las herramientas que rompen con los casos sintéticos (ver "Herramientas que rompen en el stress test"): 477 tests, revisados y commiteados. Después, en `bugfix/stress-noise` (desde `bugfix/stress-tools`, sin ticket), tres de los cuatro ruidos del stress (ver "Ruido del stress test"): 493 tests, revisados y commiteados. Después, en `bugfix/stress-gaps` (desde `bugfix/stress-noise`, sin ticket), el hueco de la malla que se exporta y los cortadores de Boolean (ver "Huecos del stress test: la malla que se exporta"): 506 tests, revisados y commiteados. Después, en `bugfix/stress-small-gaps` (desde `bugfix/stress-gaps`, sin ticket), cinco huecos pequeños del stress (ver "Huecos pequeños del stress test"): 520 tests, revisados y commiteados. Después, en `bugfix/stress-last-gaps` (desde `bugfix/stress-small-gaps`, sin ticket), los cuatro últimos huecos con regla clara (ver "Últimos huecos del stress test"): 530 tests, revisados y commiteados. Después, en `bugfix/transform-fix` (desde `bugfix/stress-last-gaps`, sin ticket), el Fix de rotación y escala (ver "Fix de transforms"): 541 tests, revisados y commiteados. Después, en `bugfix/lod-deform-warnings` (desde `bugfix/transform-fix`, sin ticket), los avisos de LODs que no siguen al Armature ni a las shape keys de su asset (ver "LODs estáticos de assets que se deforman"): 544 tests, revisados y commiteados. Toda la cadena está subida en `origin/bugfix/lod-deform-warnings` con el texto del PR a `main` listo; el PR lo abre el usuario (en este equipo no hay `gh`). Después, en `feature/phase-2-trim-sheets` (sin ticket), las trim sheets (ver "Trim sheets, criterios"): 555 tests, revisados y commiteados. Quedan las herramientas que rompen con modelos reales (faltan en este equipo) y la autointersección y el z-fighting (fase 4) |
-| 3 Entornos, colisiones, texturas | — | pendiente |
+| 3 Entornos, colisiones, texturas | `feature/phase-3-textures` (desde `feature/phase-2-trim-sheets`, sin ticket) | checks de texturas (ver "Texturas, criterios"): 565 tests, revisados y commiteados |
 | 4 Topología y LOD avanzados | — | pendiente |
 | 5 Personajes y orgánico | — | pendiente |
 | 6 Comercial | — | pendiente |
@@ -554,6 +554,33 @@ En este equipo no está `test_assets/`, así que los casos con modelos reales (C
   - El WARNING de Generate LODs ya no deja un espacio doble.
 - Visto, sin arreglar: los LODs de CollinearQuad salen con 0 triángulos (el original solo tiene la cara degenerada) y avisan como desviados; la hoja de doble cara reparada avisa de UVs solapadas, porque sus dos caras comparten UV a propósito.
 
+### Texturas, criterios (2026-12-23, rama `feature/phase-3-textures` desde `feature/phase-2-trim-sheets`, sin ticket)
+
+Alcance elegido por el usuario: potencia de 2, resolución máxima por perfil y espacio de color. Van dentro de `check_materials`, sobre las imágenes de sus nodos Image Texture. Cada criterio es un test en `tests/check_textures.py`.
+
+| # | Criterio |
+|---|---|
+| 1 | Una imagen con un lado que no es potencia de 2 avisa con su nombre y su tamaño. Una de 2048×1024 no avisa. |
+| 2 | Una imagen con un lado mayor que `materials.max_texture_size` avisa; una igual no. El perfil por defecto pone 4096, `mobile` 2048 y `cinematic` 8192. |
+| 3 | Una imagen en sRGB cuyo Color llega a una entrada de datos avisa, y su Fix la pasa a Non-Color. Son entradas de datos el Color de un Normal Map, el Height de un Bump y una entrada de valor o vector de un shader, también a través de Separate Color o Math. |
+| 4 | Una imagen Non-Color cuyo Color llega a una entrada de color de un shader (Base Color, Emission Color) avisa, y su Fix la pasa a sRGB. |
+| 5 | Una imagen que llega a los dos tipos de entrada, o a un node group, no se juzga por su espacio de color. |
+| 6 | Cada imagen avisa una vez por objeto, aunque la usen varios slots o nodos. |
+
+- **Casos límite:**
+  - Una imagen sin píxeles (archivo que falta, tamaño 0) no se mide: ya avisa el check de archivo.
+  - La salida Alpha no cuenta, porque Blender siempre la lee lineal.
+  - El tipo de entrada se decide por el tipo del socket (RGBA es color, VALUE y VECTOR son datos), sin listas de nombres.
+- **Fuera de alcance:** los nombres `T_*_N/_D/_ORM` van con el punto de prefijos. Tampoco se redimensionan imágenes: no hay Fix de tamaño.
+
+Hecho, con los 6 criterios en `tests/check_textures.py` (10 tests; 9 controles negativos atrapados). 565 tests:
+- **Código:** `_image_use` en `checks/materials.py` recorre los enlaces desde la salida Color y devuelve los tipos de entrada a los que llega. Se juzga una vez por imagen y objeto, con la unión de todos sus nodos.
+- **Controles que fallaron primero:** cuatro controles MISSED señalaban código de más, no tests flojos:
+  - Una lista de nodos de datos (Normal Map) sobraba: el recorrido atraviesa el Normal Map y llega al socket Normal del BSDF, que es VECTOR.
+  - Un color que entra en un socket de shader Blender lo lee como emisión, así que cuenta como color.
+  - La regla de "los dos tipos" estaba escrita dos veces. El fixture del node group no llegaba a ninguna entrada de datos, así que no distinguía saltarse la imagen de juzgarla; ahora llega también a Metallic.
+- **Stress:** no se pasó. Sus imágenes son de 64 px, potencia de 2, sRGB hacia Base Color, o archivos que faltan (tamaño 0, no se miden). Showroom: OK.
+- **Revisión:** en ponytail, `kinds == {"data"}` sustituye la variable `kind`. En code-review, el mensaje decía "read as sRGB" para cualquier espacio que no fuera de datos (por ejemplo Linear); ahora nombra el espacio de color que tiene. Ninguna advertencia sale dos veces por el check de modificadores, porque el mensaje es igual en la malla evaluada y `seen` lo filtra. Queda sin tocar: un enlace silenciado (`is_muted`) cuenta como si llevara datos. 9 controles negativos atrapados de nuevo, 565 tests.
 ### Trim sheets, criterios (2026-12-23, rama `feature/phase-2-trim-sheets` desde `bugfix/lod-deform-warnings`, sin ticket)
 
 Elegido por el usuario: las franjas en el JSON del perfil, una herramienta manual por selección y un aviso de islas sobre un borde. Una trim sheet es una textura partida en franjas horizontales que se repiten en U. Cada criterio es un test en `check_uvs.py`.
@@ -741,9 +768,9 @@ Cada arreglo tiene un test que falla sin él (comprobado) y se repitió el caso 
   - Descomposición convexa con CoACD (MIT) o V-HACD (BSD) como binario o wheel opcional.
 - [x] Check de UCX convexo: Unreal rehace el casco convexo de cada UCX, así que uno cóncavo colisiona mal (`check_collisions`).
 - [ ] Texturas:
-  - Potencia de 2 y resolución máxima según la plataforma.
-  - Non-Color en normal, ORM y roughness.
-  - Nombres `T_*_N/_D/_ORM`.
+  - [x] Potencia de 2 y resolución máxima según la plataforma (`materials.max_texture_size`).
+  - [x] Non-Color en normal, ORM y roughness, y sRGB en Base Color y Emission, con Fix.
+  - [ ] Nombres `T_*_N/_D/_ORM` (va con los prefijos).
 - [ ] Materiales: número de materiales (cada uno es un draw call) contra un presupuesto, y slots sin caras.
 - [ ] Prefijos de nombre según el motor (`SM_`, `SK_`, `T_`, `M_`, `MI_`).
 - [ ] Botón para activar el Mesh Analysis nativo (grosor, intersecciones, distorsión) en vez de reimplementarlo.
