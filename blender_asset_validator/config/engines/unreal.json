@@ -4,6 +4,7 @@
     "collision": "^U(CX|BX|SP|CP)_(?P<owner>.+?)(_\\d+)?$",
     "socket": "^SOCKET_"
   },
+  "collision": {"names": {"hull": "UCX_{owner}_{n:02d}", "box": "UBX_{owner}_{n:02d}", "capsule": "UCP_{owner}_{n:02d}", "sphere": "USP_{owner}_{n:02d}"}},
   "lod": {"export_target": "unreal"},
   "bake": {"normal_g": "NEG_Y"},
   "export": {"format": "fbx", "mesh_smooth_type": "FACE"}

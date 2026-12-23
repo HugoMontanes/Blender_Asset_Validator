@@ -55,7 +55,7 @@ Documento para retomar el trabajo desde cualquier chat o dispositivo. Al empezar
 | 0 Cimientos | `feature/phase-0-foundations` | hecha, revisada, testeada (234 tests) y commiteada. Falta: que el usuario pruebe el último zip en su escena y verificar en motor. Arreglos de las pruebas con el Makarov en `bugfix/hard-surface-normals-and-lods` (252 tests) |
 | 1 UVs y texel density | `feature/phase-1-uvs` (desde `bugfix/hard-surface-normals-and-lods`, sin ticket) | hecha, revisada (`/ponytail-review`, `/code-review`), testeada (319 tests) y commiteada. Falta: probarla con interfaz en tu escena y revisar el panel (ver "Siguiente paso" en la fase 1) |
 | 2 Hard surface | `feature/phase-2-hard-surface` (desde `feature/phase-1-uvs`, sin ticket) | primera parte (Hard Surface Prep, Bevel, check de mid-poly) commiteada en `f82c897`. Segunda parte, el bake helper (rol `high`, Bake Normals, Export Bake Pairs), y `--jobs` en el CLI: testeados (368 tests; `check_scene` falla con la escena actual, ver notas) y commiteados el 2026-10-29 sin revisar, a petición del usuario. El 2026-11-03 se revisaron (10 hallazgos, 7 arreglados) y se arregló el solape de UVs con islas lejanas: 379 tests, revisado y commiteado el 2026-11-04 (`7c31cc2`). El mismo día: Auto Unwrap y Prep modales con Esc, y los tres bugs conocidos de Prep arreglados (385 tests), revisados y commiteados (`ffbf5d9`). Después, en `feature/showroom` (desde esa rama, sin ticket): pruebas con BlenderSuitTest_01, el arreglo del crash por mallas corruptas, los LODs sin caras duplicadas y el showroom (ver "Pruebas con BlenderSuitTest_01 y showroom"): 395 tests, revisado y commiteado en esa rama. En el repo solo va el script del showroom: el `.blend` y la normal map se regeneran. Lo siguiente está en "Siguiente paso" de la segunda parte. El 2026-11-05, en `feature/phase-2-subd-high` (desde `feature/showroom`, sin ticket): Make SubD High y el arreglo de Bake Normals con materiales con normal map (ver "Tercera parte"), testeados (435 tests; `check_scene` sale con SKIP porque en este equipo no está `Addon_Test.blend`) y revisados. Zip reconstruido e instalado en un perfil aislado; commiteado el mismo día. Después, en `bugfix/run2-findings` (sin ticket), los arreglos 1-3 del run 2, comprobados con el run 3 (444 tests). Luego, el stress test (`tests/stress/`) y el arreglo de sus cuelgues, fusionados en esta rama desde `bugfix/stress-hangs` (456 tests; ver "Cuelgues del stress test arreglados"). Después, `uv_layout` deja de juzgar densidad y stretch en las islas de materiales tiling/trim (límites conocidos: una isla con una sola cara trim cuenta entera como tiling, y `tiling_materials` es de subcadena, así que `Trimmed_Armor` coincide con `trim`). El 2026-12-22, los dos falsos positivos o huecos que quedaban del stress (CrateGolden y BooleanUnapplied): 463 tests, revisados y commiteados. Después, en `bugfix/stress-tools` (sin ticket), las herramientas que rompen con los casos sintéticos (ver "Herramientas que rompen en el stress test"): 477 tests, revisados y commiteados. Después, en `bugfix/stress-noise` (desde `bugfix/stress-tools`, sin ticket), tres de los cuatro ruidos del stress (ver "Ruido del stress test"): 493 tests, revisados y commiteados. Después, en `bugfix/stress-gaps` (desde `bugfix/stress-noise`, sin ticket), el hueco de la malla que se exporta y los cortadores de Boolean (ver "Huecos del stress test: la malla que se exporta"): 506 tests, revisados y commiteados. Después, en `bugfix/stress-small-gaps` (desde `bugfix/stress-gaps`, sin ticket), cinco huecos pequeños del stress (ver "Huecos pequeños del stress test"): 520 tests, revisados y commiteados. Después, en `bugfix/stress-last-gaps` (desde `bugfix/stress-small-gaps`, sin ticket), los cuatro últimos huecos con regla clara (ver "Últimos huecos del stress test"): 530 tests, revisados y commiteados. Después, en `bugfix/transform-fix` (desde `bugfix/stress-last-gaps`, sin ticket), el Fix de rotación y escala (ver "Fix de transforms"): 541 tests, revisados y commiteados. Después, en `bugfix/lod-deform-warnings` (desde `bugfix/transform-fix`, sin ticket), los avisos de LODs que no siguen al Armature ni a las shape keys de su asset (ver "LODs estáticos de assets que se deforman"): 544 tests, revisados y commiteados. Toda la cadena está subida en `origin/bugfix/lod-deform-warnings` con el texto del PR a `main` listo; el PR lo abre el usuario (en este equipo no hay `gh`). Después, en `feature/phase-2-trim-sheets` (sin ticket), las trim sheets (ver "Trim sheets, criterios"): 555 tests, revisados y commiteados. Quedan las herramientas que rompen con modelos reales (faltan en este equipo) y la autointersección y el z-fighting (fase 4) |
-| 3 Entornos, colisiones, texturas | `feature/phase-3-textures` (desde `feature/phase-2-trim-sheets`, sin ticket) | checks de texturas (ver "Texturas, criterios"): 565 tests, revisados y commiteados |
+| 3 Entornos, colisiones, texturas | `feature/phase-3-textures` (desde `feature/phase-2-trim-sheets`, sin ticket) | checks de texturas (ver "Texturas, criterios"): 565 tests, revisados y commiteados (`77dc3f7`). Después, en `feature/phase-3-collisions` (desde `feature/phase-3-textures`, sin ticket), Generate Collision (ver "Generar colisiones, criterios"): 581 tests, revisados y commiteados |
 | 4 Topología y LOD avanzados | — | pendiente |
 | 5 Personajes y orgánico | — | pendiente |
 | 6 Comercial | — | pendiente |
@@ -554,6 +554,40 @@ En este equipo no está `test_assets/`, así que los casos con modelos reales (C
   - El WARNING de Generate LODs ya no deja un espacio doble.
 - Visto, sin arreglar: los LODs de CollinearQuad salen con 0 triángulos (el original solo tiene la cara degenerada) y avisan como desviados; la hoja de doble cara reparada avisa de UVs solapadas, porque sus dos caras comparten UV a propósito.
 
+### Generar colisiones, criterios (2026-12-23, rama `feature/phase-3-collisions` desde `feature/phase-3-textures`, sin ticket)
+
+Alcance elegido por el usuario: las cuatro formas (casco convexo, caja, cápsula, esfera). Se generan desde un asset en Object Mode o desde las caras seleccionadas en Edit Mode. El casco tiene un tope de vértices, `collision.max_hull_verts`, 32 por defecto. Cada criterio es un test en `tests/check_collisions.py`.
+
+| # | Criterio |
+|---|---|
+| 1 | Object Mode, perfil Unreal, Hull sobre un asset: crea `UCX_<asset>_01`. Es convexo, contiene todos los vértices de la malla que se exporta (con modificadores), tiene la misma matrix_world que el asset y su rol es colisión del asset. |
+| 2 | Un segundo clic crea `_02`. En Godot, cuya plantilla no lleva índice, se reemplaza la malla de la colisión que ya hay, sin crear otra. |
+| 3 | Un casco con más vértices que `max_hull_verts` (una esfera de 2.000) se queda en el tope, sigue conteniendo todos los vértices y sigue siendo convexo. |
+| 4 | Box: 8 vértices, alineada con los ejes locales del asset, ajustada a sus vértices. Se llama `UBX_` en Unreal, `UCX_` en Unity y `-convcolonly` en Godot. |
+| 5 | Capsule y Sphere contienen todos los vértices. El eje de la cápsula es el eje local más largo. Un perfil sin plantilla para esa forma (Unity, Godot) la rechaza con el motivo y no crea nada. |
+| 6 | Edit Mode: la colisión sale solo de los vértices de las caras seleccionadas, y se vuelve a Edit Mode con la misma selección. |
+| 7 | Se rechaza, sin crear nada, sin motor elegido (el perfil no nombra colisiones), sin assets o sin caras seleccionadas. Un LOD o una colisión seleccionados no generan colisión. |
+| 8 | En cada motor, el nombre que sale de cada plantilla se lee con su `roles.collision` y devuelve el asset como dueño. |
+
+- **Plantillas:** cada motor las pone en `collision.names` (`{owner}`, `{n:02d}`); el perfil por defecto no tiene, porque no tiene `roles.collision`.
+- **Formas:**
+  - El casco sale de `bmesh.ops.convex_hull`. Si pasa del tope, se eligen los vértices más alejados entre sí (farthest point sampling) y su casco se escala desde el centro hasta contener todos los puntos. Así sigue siendo convexo y encierra la malla, aunque queda algo más holgado.
+  - Caja y cápsula van alineadas con los ejes locales del asset. Según lo que se sabe del importador de Unreal (sin verificar en motor), lee la cápsula por la caja alineada a los ejes de sus vértices, así que una girada no se leería bien. Para una pieza en diagonal está el casco.
+- **Casos límite:** una malla sin caras o un asset con transform sin aplicar no lo impide: la colisión copia la matrix_world y el check de transforms avisa del asset.
+- **Fuera de alcance:** la descomposición convexa automática (CoACD, V-HACD) y la caja de volumen mínimo girada.
+
+Hecho, con los 8 criterios en `tests/check_collisions.py` (16 tests; 15 controles negativos atrapados). 581 tests:
+- **Código:** `operations/collision.py` hace que cada forma sea el casco convexo de una nube de puntos (las esquinas de la caja, los anillos de la esfera, los de la cápsula con sus dos ecuadores), así que hay un solo camino para crear la malla. El operador está en `operators/collision.py`, y en el panel sale como desplegable (`operator_menu_enum`) en el paso 1 y en la vista de todo a la vez.
+- **Medido, el tope del casco:** con 32 vértices, empujar hacia fuera de forma uniforme dejaba el casco de un tablón de 4 × 0,5 × 0,2 en 1,70 veces el volumen del casco completo. Haciendo el muestreo y el empuje en el marco blanqueado (PCA) de la nube, queda en 1,19 veces (1,17 girado), y la esfera sigue igual (1,18). Una nube de ruido queda algo más holgada (de 1,64 a 1,89). Lo fija un test con un tronco fino (menos de 1,35).
+- **Controles:**
+  - El tramo más corto de la cápsula no se notaba en un cilindro, cuyos bordes planos necesitan el tramo entero. Lo distingue un elipsoide: sus tapas acaban justo en las puntas de la malla.
+  - Quitar el segundo ecuador no cambia lo que lee el motor, porque las cotas ya las da el primero, pero la cápsula se ve torcida en el viewport. Lo atrapa un test de simetría.
+- **Runtime:** con la interfaz abierta, capturas del panel en el paso 1 y en la vista de todo a la vez; el desplegable se dibuja en los dos. Showroom: OK.
+- **Sin verificar en motor:** que Unreal lea UCP y USP por las cotas de sus vértices (ver "Pendiente de verificar en motor").
+- **Revisión:** ponytail, `_points` lee los vértices de las caras con un set (una línea menos). En code-review se comprobaron tres casos con sondas:
+  - Un asset plano (una baldosa) daba un casco y una caja sin volumen, que el motor no puede convertir en forma convexa. Ahora una nube plana recibe 1 cm de grosor.
+  - Con varios assets seleccionados, uno sin vértices cancelaba el operador. Según el orden, dejaba la colisión del primero sin paso de undo. Ahora se salta y se avisa.
+  - Refutado: con nombres largos no hay bucle infinito. El límite es de 255 caracteres, y solo un asset de más de 250 pierde el índice de su colisión.
 ### Texturas, criterios (2026-12-23, rama `feature/phase-3-textures` desde `feature/phase-2-trim-sheets`, sin ticket)
 
 Alcance elegido por el usuario: potencia de 2, resolución máxima por perfil y espacio de color. Van dentro de `check_materials`, sobre las imágenes de sus nodos Image Texture. Cada criterio es un test en `tests/check_textures.py`.
@@ -763,9 +797,9 @@ Cada arreglo tiene un test que falla sin él (comprobado) y se repitió el caso 
 - [ ] Modulares: medidas múltiplo del grid y bordes abiertos sobre el grid. Herramienta de pivote (base centrada o esquina).
 - [x] Aviso de tamaño absurdo (lado mayor de menos de 1 cm o más de 1 km), que delata unidades o escala mal (`check_size`).
 - [ ] Generar colisiones:
-  - UCX con casco convexo nativo (`bmesh.ops.convex_hull`).
-  - Cajas, cápsulas y esferas ajustadas (UBX, UCP, USP).
-  - Descomposición convexa con CoACD (MIT) o V-HACD (BSD) como binario o wheel opcional.
+  - [x] UCX con casco convexo nativo (`bmesh.ops.convex_hull`), con tope de vértices (Generate Collision).
+  - [x] Cajas, cápsulas y esferas ajustadas (UBX, UCP, USP), alineadas con los ejes locales.
+  - [ ] Descomposición convexa con CoACD (MIT) o V-HACD (BSD) como binario o wheel opcional.
 - [x] Check de UCX convexo: Unreal rehace el casco convexo de cada UCX, así que uno cóncavo colisiona mal (`check_collisions`).
 - [ ] Texturas:
   - [x] Potencia de 2 y resolución máxima según la plataforma (`materials.max_texture_size`).
@@ -809,6 +843,7 @@ En la máquina de desarrollo no hay Unreal ni Unity. Se ha comprobado la estruct
 - [ ] **Unreal**: ejes y escala (`axis_forward`/`axis_up` de `default.json`) y la advertencia de smoothing groups (el perfil usa `mesh_smooth_type: FACE`).
 - [ ] **Unity**: ¿un FBX con `_LOD0…n` crea el LOD Group? ¿La receta del perfil (`-Z`/`Y`, `FBX_SCALE_ALL`, `bake_space_transform`) importa con rotación 0 y escala 1?
 - [ ] **Godot**: ¿el .glb importa `-colonly` como StaticBody3D y genera los LODs solo?
+- [ ] **Unreal**: ¿lee UCP (cápsula) y USP (esfera) por la caja alineada a los ejes de sus vértices, como hace Generate Collision? ¿Acepta un UBX girado? Hoy la caja y la cápsula salen alineadas con los ejes locales del asset, por si acaso.
 - [ ] **Substance Painter y Marmoset** (tampoco están instalados): ¿"Match by Mesh Name" empareja los `X_low`/`X_high` de Export Bake Pairs por el nombre del objeto del FBX? La regla de los sufijos sale de la documentación de Adobe, y la de Marmoset, de herramientas de terceros que dicen seguirla. ¿Las normal maps de Bake Normals se ven sin costuras en Unreal (`NEG_Y`) y en Unity (`POS_Y`) con el FBX triangulado?
 
 ## Línea base de rendimiento

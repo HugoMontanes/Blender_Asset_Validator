@@ -3,6 +3,7 @@
   "roles": {
     "collision": "^UCX_(?P<owner>.+?)(_\\d+)?$"
   },
+  "collision": {"names": {"hull": "UCX_{owner}_{n:02d}", "box": "UCX_{owner}_{n:02d}"}},
   "lod": {"export_target": "unity"},
   "export": {
     "format": "fbx",

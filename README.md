@@ -83,6 +83,13 @@ The **Engine** dropdown loads `config/engines/<engine>.json` on top of the defau
 | Unity | FBX, one per asset | `Name_LOD0..n` side by side (Unity builds the LOD Group) | `UCX_Name[_NN]`, for an import script: Unity has no convention of its own |
 | Godot | glTF binary (.glb) | not exported: Godot builds its own on import | `Name-colonly` / `Name-convcolonly` (`-col` meshes are regular assets) |
 
+### Generate Collision
+
+**Generate Collision** (a dropdown in step 1, Object setup) builds a collision mesh around each selected asset in Object Mode, from the mesh that exports (modifiers included). In Edit Mode it builds one around the selected faces, so a concave asset can be wrapped piece by piece. The collision takes its asset's transform, shows as wire, and is named the way the Engine reads collisions (`collision.names` in its profile): another click gives the next index (`UCX_Crate_02`), and on Godot, whose names have no index, it replaces the one there is.
+
+- **Convex Hull**: the smallest convex shape around the vertices. Past `collision.max_hull_verts` (32) it keeps the vertices farthest apart and pushes them out until the hull holds every vertex again: about 1.2 times the full hull's volume on smooth shapes, and looser on noisy ones.
+- **Box**, **Capsule**, **Sphere**: on the asset's local axes, the capsule along the longest one. Unreal reads a capsule and a sphere from the bounds of their vertices, so a turned capsule would read wrong; use a hull for a piece at an angle. Unity and Godot only take Hull and Box (a box is a convex mesh there), and refuse the other two.
+
 ### Heatmaps
 
 **Heatmap** colors the selected meshes by a metric (blue fine, red bad, gray not applicable): *Quad Warp*, *Triangle Quality*, *Texel Density* (too dense or too sparse against the target) and *UV Stretch*. It's a temporary color attribute (`AV_heat`) shown with Solid shading > Attribute; the ✕ button removes it, and Export strips it so it never reaches the engine.
@@ -153,6 +160,9 @@ Rules are driven by `config/default.json`, with the Engine's `config/engines/<en
     "check_location": true,
     "check_rotation": true,
     "check_scale": true
+  },
+  "collision": {
+    "max_hull_verts": 32
   },
   "materials": {
     "require_material": true,

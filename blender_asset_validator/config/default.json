@@ -73,6 +73,11 @@
       {"suffix": "_LOD3", "ratio": 0.1}
     ]
   },
+  "collision": {
+    "max_hull_verts": 32,
+    "max_hull_verts_description": "Generate Collision: a convex hull with more vertices is simplified to this many, still enclosing the mesh (0 = no limit). Engines cap hulls too (PhysX at 255)",
+    "names_description": "Generate Collision names per shape (hull, box, capsule, sphere): {owner} is the asset, {n:02d} the next free index. Set by the Engine dropdown; a shape with no name is refused"
+  },
   "roles": {
     "_description": "Regexes on object names. collision: meshes exported with the mesh named by its (?P<owner>...) group; socket: empties parented to an asset. Set by the Engine dropdown"
   },

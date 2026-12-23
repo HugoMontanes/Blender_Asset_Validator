@@ -14,6 +14,7 @@ _SEVERITY_ICON = {
 
 # Tools that belong to a guided step (index into STEPS), drawn under its buttons, one list per row
 _STEP_TOOLS = {
+    0: [[("asset_validator.generate_collision", "MESH_ICOSPHERE", "shape")]],
     2: [[("asset_validator.clean_topology", "MOD_REMESH"), ("asset_validator.retopologize", "MESH_GRID")]],
     3: [[("asset_validator.hard_surface_prep", "MOD_BEVEL")],
         [("asset_validator.auto_unwrap", "UV"), ("asset_validator.set_texel_density", "TEXTURE")],
@@ -69,6 +70,7 @@ def _draw_all_at_once(layout):
     uv_row.operator("asset_validator.auto_unwrap", icon="UV")
     uv_row.operator("asset_validator.set_texel_density", icon="TEXTURE")
     layout.operator("asset_validator.map_to_trim", icon="UV_FACESEL")
+    layout.operator_menu_enum("asset_validator.generate_collision", "shape", icon="MESH_ICOSPHERE")
     layout.operator("asset_validator.make_high", icon="MOD_SUBSURF")
     bake_row = layout.row(align=True)
     bake_row.operator("asset_validator.bake_normals", icon="IMAGE_DATA")
@@ -122,8 +124,11 @@ def _draw_guided(layout, scene, config):
     row.operator("asset_validator.fix_all", text="Fix Step", icon="MOD_DECIM")
     for tools in _STEP_TOOLS.get(current, []):
         tool_row = box.row(align=True)
-        for idname, icon in tools:
-            tool_row.operator(idname, icon=icon)
+        for idname, icon, *enum in tools:  # an enum property: a dropdown of its values
+            if enum:
+                tool_row.operator_menu_enum(idname, enum[0], icon=icon)
+            else:
+                tool_row.operator(idname, icon=icon)
     if current in (2, 3):  # topology and UV heatmaps
         _draw_heatmap_row(box)
 
