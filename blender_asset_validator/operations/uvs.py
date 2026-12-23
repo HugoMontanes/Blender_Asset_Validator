@@ -2,10 +2,12 @@
 overlaps), in numpy over one UV layer; and the UV tools: Set Texel Density,
 lightmap UVs and Auto Unwrap, which are the only functions here that edit."""
 import math
+import re
 from contextlib import contextmanager
 
 import bmesh
 import bpy
+import mathutils
 import numpy as np
 
 from ..core.mesh_utils import read_array
@@ -577,7 +579,100 @@ def _cut_islands(mesh: bpy.types.Mesh, island: np.ndarray, bad: np.ndarray) -> i
     return added
 
 
-def _straighten_quads(obj: bpy.types.Object, island: np.ndarray) -> None:
+def trim_strips(material, config: dict) -> list:
+    """The material's trim sheet strips [(v0, v1), ...] from uv.trim_sheets (the first regex that matches), or []."""
+    for pattern, strips in config.get("uv", {}).get("trim_sheets", {}).items():
+        if material is not None and re.search(pattern, material.name):
+            return [tuple(s) for s in strips]
+    return []
+
+
+def map_to_trim(obj: bpy.types.Object, strip: int, config: dict) -> str:
+    """Map to Trim, from Edit Mode: the selected faces unwrapped and straightened, each island turned with its long
+    side along U and scaled uniformly to fill strip `strip` (1-based, uv.trim_sheets order) from U = 0. ValueError
+    (nothing changed) on a selection it can't map; back in Edit Mode with the same selection either way."""
+    bpy.ops.object.mode_set(mode="OBJECT")  # writes the edit mesh, selection included, into obj.data
+    mesh = obj.data
+    selection = [(items, read_array(items, "select", dtype=bool)) for items in (mesh.vertices, mesh.edges, mesh.polygons)]
+    try:
+        chosen = selection[2][1]
+        if not chosen.any():
+            raise ValueError("Select the faces to map first")
+        slots = [slot.material for slot in obj.material_slots] or [None]
+        used = np.minimum(read_array(mesh.polygons, "material_index", dtype=np.int64)[chosen], len(slots) - 1)
+        materials = {slots[i] for i in np.unique(used)}
+        if len(materials) > 1:
+            raise ValueError("The selected faces use several materials: map one trim material at a time")
+        material = materials.pop()
+        strips = trim_strips(material, config)
+        name = material.name if material else "no material"
+        if not strips:
+            raise ValueError(f"'{name}' has no strips: add a regex for it to uv.trim_sheets")
+        if not 1 <= strip <= len(strips):
+            raise ValueError(f"'{name}' has {len(strips)} strip(s), not {strip}")
+        if not mesh.uv_layers:
+            mesh.uv_layers.new(name="UVMap")
+        _unwrap(obj, np.flatnonzero(chosen), np.zeros(len(mesh.polygons), bool))
+        island = face_islands(mesh, mesh.uv_layers[0])
+        _square_up(mesh, island, chosen)
+        _straighten_quads(obj, island, only=chosen)
+        count = _fit_strip(mesh, face_islands(mesh, mesh.uv_layers[0]), chosen, *strips[strip - 1])
+    finally:
+        for items, selected in selection:  # _editing selects everything
+            items.foreach_set("select", selected)
+        bpy.ops.object.mode_set(mode="EDIT")
+    v0, v1 = strips[strip - 1]
+    return f"mapped {count} island(s) to strip {strip} ({v0:g}–{v1:g}) of '{name}'"
+
+
+def _square_up(mesh: bpy.types.Mesh, island: np.ndarray, chosen: np.ndarray) -> None:
+    """The first face of each chosen island, if a quad, made a UV rectangle: Follow Active Quads copies the active
+    face's shape down the strip, so a tapered one fans the rails out (measured: 0.6947–0.7 on a 0.5–0.7 strip)."""
+    layer = mesh.uv_layers[0]
+    uv = read_array(layer.data, "uv", 2, np.float64)
+    co = read_array(mesh.vertices, "co", 3, np.float64)[read_array(mesh.loops, "vertex_index", dtype=np.int64)]
+    starts = read_array(mesh.polygons, "loop_start", dtype=np.int64)
+    totals = read_array(mesh.polygons, "loop_total", dtype=np.int64)
+    sides = lambda q: ((np.linalg.norm(q[1] - q[0]) + np.linalg.norm(q[2] - q[3])) / 2,
+                       (np.linalg.norm(q[3] - q[0]) + np.linalg.norm(q[2] - q[1])) / 2)
+    for i in np.unique(island[chosen]):
+        face = np.flatnonzero(island == i)[0]  # the face _straighten_quads makes active
+        if totals[face] != 4:
+            continue
+        corners = starts[face] + np.arange(4)
+        p = uv[corners]
+        (uv_w, uv_h), (w, h) = sides(p), sides(co[corners])
+        scale = math.sqrt(uv_w * uv_h / (w * h)) if w * h > 0 else 1.0  # its UV area, its 3D proportions
+        width, height = w * scale, h * scale
+        along = (p[1] - p[0]) / max(np.linalg.norm(p[1] - p[0]), 1e-12)
+        across = np.array([-along[1], along[0]]) * np.sign(np.dot(p[3] - p[0], (-along[1], along[0])) or 1)
+        uv[corners] = p[0] + np.array([[0, 0], [width, 0], [width, height], [0, height]]) @ np.array([along, across])
+    layer.data.foreach_set("uv", uv.astype(np.float32).ravel())
+    mesh.update()
+
+
+def _fit_strip(mesh: bpy.types.Mesh, island: np.ndarray, chosen: np.ndarray, v0: float, v1: float) -> int:
+    """Each island of the chosen faces: its smallest bounding box turned axis-aligned, long side along U (a quarter
+    turn, never a mirror), then scaled uniformly to fill v0..v1 and moved to U = 0."""
+    layer = mesh.uv_layers[0]
+    uv = read_array(layer.data, "uv", 2, np.float64)
+    corner_island = np.repeat(island, read_array(mesh.polygons, "loop_total", dtype=np.int64))
+    picked = np.unique(island[chosen])
+    for i in picked:  # ponytail: one pass over the corners per island; fine for a hand selection
+        corners = corner_island == i
+        points = uv[corners]
+        angle = mathutils.geometry.box_fit_2d(points.tolist())
+        points = points @ np.array(mathutils.Matrix.Rotation(angle, 2)).T
+        if np.ptp(points[:, 1]) > np.ptp(points[:, 0]):
+            points = points[:, ::-1] * (1, -1)
+        height = np.ptp(points[:, 1])
+        uv[corners] = (points - points.min(axis=0)) * ((v1 - v0) / height if height > 1e-9 else 1.0) + (0.0, v0)
+    layer.data.foreach_set("uv", uv.astype(np.float32).ravel())
+    mesh.update()
+    return len(picked)
+
+
+def _straighten_quads(obj: bpy.types.Object, island: np.ndarray, only: np.ndarray = None) -> None:
     """Follow Active Quads on every all-quad island: its edge loops become straight UV lines. Selects one island
     at a time without touching the rest: deselecting the whole mesh per island took 85 s on 8,475 islands (4.7 s
     now, same UVs). A single face is its own reference, so it's skipped."""
@@ -589,7 +684,7 @@ def _straighten_quads(obj: bpy.types.Object, island: np.ndarray) -> None:
         bm = bmesh.from_edit_mesh(mesh)
         bm.faces.ensure_lookup_table()
         for faces in np.split(order, np.flatnonzero(np.diff(island[order])) + 1):
-            if len(faces) < 2 or not quads[faces].all():
+            if len(faces) < 2 or not quads[faces].all() or (only is not None and not only[faces].all()):
                 continue
             for i in faces:
                 bm.faces[int(i)].select_set(True)

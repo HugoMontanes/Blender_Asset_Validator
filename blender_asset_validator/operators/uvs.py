@@ -7,7 +7,7 @@ from ..core.engine import load_config
 from ..core.mesh_utils import repair_invalid
 from ..core.roles import role
 from ..core.state import clear_results
-from ..operations.uvs import auto_unwrap_steps, median_density, set_texel_density, uv_stats
+from ..operations.uvs import auto_unwrap_steps, map_to_trim, median_density, set_texel_density, uv_stats
 from ..ui.redraw import redraw_view3d
 
 SKIPPED_NOTE = "LODs and collision meshes keep their UVs"
@@ -21,6 +21,35 @@ def asset_meshes(objects, config):
 def _meshes(objects, config):
     """One asset object per mesh with faces: linked duplicates share their UVs."""
     return list({obj.data: obj for obj in asset_meshes(objects, config) if obj.data.polygons}.values())
+
+
+class ASSET_VALIDATOR_OT_map_to_trim(bpy.types.Operator):
+    bl_idname = "asset_validator.map_to_trim"
+    bl_label = "Map to Trim"
+    bl_description = (
+        "Unwrap the selected faces onto one strip of their material's trim sheet (uv.trim_sheets): straightened, "
+        "long side along U, scaled to fill the strip's height"
+    )
+    bl_options = {"REGISTER", "UNDO"}
+
+    strip: bpy.props.IntProperty(name="Strip", description="Strip number, in the order uv.trim_sheets lists them", min=1, default=1)
+
+    @classmethod
+    def poll(cls, context):
+        if context.mode == "EDIT_MESH":
+            return True
+        cls.poll_message_set("Select the faces to map in Edit Mode")
+        return False
+
+    def execute(self, context):
+        try:
+            note = map_to_trim(context.edit_object, self.strip, load_config())
+        except ValueError as e:
+            self.report({"ERROR"}, str(e))
+            return {"CANCELLED"}
+        clear_results()  # the UVs changed under the old results
+        self.report({"INFO"}, note)
+        return {"FINISHED"}
 
 
 class ASSET_VALIDATOR_OT_set_texel_density(ObjectModeOnly, bpy.types.Operator):

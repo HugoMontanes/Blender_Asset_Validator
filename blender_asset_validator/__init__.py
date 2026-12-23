@@ -11,7 +11,7 @@ from .operators.fix import (
 from .operators.heatmap import ASSET_VALIDATOR_OT_show_heatmap, ASSET_VALIDATOR_OT_clear_heatmap
 from .operators.lod import ASSET_VALIDATOR_OT_generate_lods
 from .operators.topology import ASSET_VALIDATOR_OT_clean_topology, ASSET_VALIDATOR_OT_retopologize
-from .operators.uvs import ASSET_VALIDATOR_OT_set_texel_density, ASSET_VALIDATOR_OT_auto_unwrap
+from .operators.uvs import ASSET_VALIDATOR_OT_set_texel_density, ASSET_VALIDATOR_OT_auto_unwrap, ASSET_VALIDATOR_OT_map_to_trim
 from .operators.hard_surface import ASSET_VALIDATOR_OT_hard_surface_prep
 from .operators.bake import ASSET_VALIDATOR_OT_bake_normals, ASSET_VALIDATOR_OT_make_high
 from .operators.export import ASSET_VALIDATOR_OT_export, ASSET_VALIDATOR_OT_export_bake_pairs
@@ -35,6 +35,7 @@ _CLASSES = (
     ASSET_VALIDATOR_OT_retopologize,
     ASSET_VALIDATOR_OT_set_texel_density,
     ASSET_VALIDATOR_OT_auto_unwrap,
+    ASSET_VALIDATOR_OT_map_to_trim,
     ASSET_VALIDATOR_OT_hard_surface_prep,
     ASSET_VALIDATOR_OT_bake_normals,
     ASSET_VALIDATOR_OT_make_high,

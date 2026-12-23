@@ -10,8 +10,8 @@ from ..core.mesh_utils import read_array, select_in_edit_mode
 from ..core.registry import register_check
 from ..core.result import CheckResult, Severity
 from ..operations.uvs import (
-    crowded_islands, generate_lightmap_uv, island_bounds, median_density, stacked_copies, texel_density, uv_overlap,
-    uv_stats,
+    crowded_islands, generate_lightmap_uv, island_bounds, median_density, stacked_copies, texel_density, trim_strips,
+    uv_overlap, uv_stats,
 )
 
 _EPSILON = 1e-4  # UVs this far past a 0–1 or UDIM tile edge still count as on it
@@ -94,7 +94,7 @@ def check_uv_layout(objects: List[bpy.types.Object], config: dict) -> List[Check
         # Inside one texel: a palette / solid-colour mapping, no texture detail for density, stretch or gaps to measure
         solid = ((hi - lo) * size < 1).all(axis=1)
         density = texel_density(stats, size)
-        tiling, udim = _island_kinds(obj, island, cfg.get("tiling_materials", ""))
+        tiling, udim, trims = _island_kinds(obj, island, config)
         skip = solid | tiling  # a trim/tiling island is squeezed or repeated on purpose: density and stretch don't apply
         median = median_density(stats, size, skip)
         copies = stacked_copies(mesh, layer)
@@ -135,28 +135,44 @@ def check_uv_layout(objects: List[bpy.types.Object], config: dict) -> List[Check
              "Pack Islands with a bigger margin")
         warn(np.flatnonzero(outside), f"{outside.sum()} UV island(s) outside 0–1 (or across a UDIM tile)",
              "Pack Islands; if the material repeats on purpose, match its name with uv.tiling_materials")
+        astray = [i for i, strips in trims.items() if _off_strip(lo[i, 1], hi[i, 1], strips, 0.5 / size)]
+        warn(np.array(astray, dtype=np.int64), f"{len(astray)} UV island(s) on a trim sheet cross a strip edge or sit in no strip: "
+                                               "the next strip's texture bleeds into them",
+             "Select their faces and Map to Trim (Edit Mode), or move them onto one strip in the UV Editor")
 
     return results
 
 
-def _island_kinds(obj: bpy.types.Object, island: np.ndarray, tiling: str) -> tuple:
-    """Per island: on a tiling material (name matches `tiling`: its UVs repeat on
-    purpose, so neither 0–1 nor gaps apply), and on a UDIM material (it only has to
-    stay inside one tile)."""
-    kinds = [_material_kind(slot.material, tiling) for slot in obj.material_slots] or [""]
+def _island_kinds(obj: bpy.types.Object, island: np.ndarray, config: dict) -> tuple:
+    """Per island: on a tiling material (name matches uv.tiling_materials, or a trim sheet: its UVs repeat on
+    purpose, so neither 0–1 nor gaps apply), on a UDIM material (it only has to stay inside one tile), and
+    {island: strips} for the islands on a trim sheet (uv.trim_sheets)."""
+    slots = [slot.material for slot in obj.material_slots] or [None]
+    strips = [trim_strips(m, config) for m in slots]
+    kinds = [_material_kind(m, config.get("uv", {}).get("tiling_materials", ""), bool(s)) for m, s in zip(slots, strips)]
     material = np.minimum(read_array(obj.data.polygons, "material_index", dtype=np.int64), len(kinds) - 1)
     face_kind = np.array(kinds)[material]
     count = int(island.max()) + 1
     repeats, udim = np.zeros(count, bool), np.zeros(count, bool)
     repeats[island[face_kind == "tiling"]] = True
     udim[island[face_kind == "udim"]] = True
-    return repeats, udim
+    on_trim = np.flatnonzero(np.array([bool(s) for s in strips])[material])
+    trim_islands, first = np.unique(island[on_trim], return_index=True)  # an island on two trim materials: its first face's
+    return repeats, udim, {int(i): strips[material[on_trim[f]]] for i, f in zip(trim_islands, first)}
 
 
-def _material_kind(material, tiling: str) -> str:
+def _off_strip(lo: float, hi: float, strips: list, half_px: float) -> bool:
+    """The island's V range fits in no strip, its whole tiles taken off (a trim sheet also repeats in V)."""
+    if not math.isfinite(lo + hi):  # a NaN/inf UV: floor() would raise and stop the whole check
+        return True
+    shift = math.floor(lo + half_px)
+    return not any(v0 - half_px <= lo - shift and hi - shift <= v1 + half_px for v0, v1 in strips)
+
+
+def _material_kind(material, tiling: str, trim: bool = False) -> str:
     if material is None:
         return ""
-    if tiling and re.search(tiling, material.name):
+    if trim or (tiling and re.search(tiling, material.name)):
         return "tiling"
     nodes = material.node_tree.nodes if material.node_tree else []
     if any(n.type == "TEX_IMAGE" and n.image and n.image.source == "TILED" for n in nodes):

@@ -26,7 +26,9 @@
     "min_island_gap_px": 8,
     "tiling_materials": "(?i)(tiling|tileable|trim)",
     "tiling_materials_description": "Regex on material names (a substring match: 'Trimmed' matches 'trim') whose UVs may leave 0-1, skip the gap check, and are not judged on texel density or stretch",
-    "require_lightmap": false
+    "require_lightmap": false,
+    "trim_sheets": {},
+    "trim_sheets_description": "Regex on material names -> its trim sheet's horizontal strips, [[v0, v1], ...] in 0-1 (e.g. {\"(?i)wall_trim\": [[0.75, 1], [0.5, 0.75]]}); Map to Trim numbers them in this order. A material with strips counts as tiling"
   },
   "hard_surface": {
     "require_weighted_normal": false,

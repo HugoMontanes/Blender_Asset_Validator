@@ -419,6 +419,97 @@ uvs._straighten_quads(many, uvs.uv_stats(many, many.data.uv_layers[0])["island"]
 check("straightening 1,600 quad islands on a 20k-face mesh takes seconds, not minutes", time.perf_counter() - t < 3,
       f"{time.perf_counter() - t:.1f} s")
 
+# Trim sheets: Map to Trim puts selected faces on one strip; the layout check warns of islands off their strip
+from mathutils import Matrix
+TRIM = config(trim_sheets={"(?i)wall_trim": [[0.75, 1.0], [0.5, 0.7], [0.0, 0.5]], "Sheet": [[0.0, 1.0]]})
+trim_mat = bpy.data.materials.new("Wall_Trim")
+def panel(name, length, height, cuts):
+    """A flat panel of `cuts` quads along its length, turned 30° in its plane, plus two loose quads left unselected."""
+    def fill(bm):
+        bmesh.ops.create_grid(bm, x_segments=cuts, y_segments=1, size=0.5)
+        bmesh.ops.scale(bm, vec=(length, height, 1), verts=bm.verts)
+        bmesh.ops.rotate(bm, cent=(0, 0, 0), matrix=Matrix.Rotation(math.radians(30), 3, "Z"), verts=bm.verts)
+        loose = [bm.verts.new((x, y + 5, 0)) for x, y in ((0, 0), (1, 0), (2, 0), (2, 1), (1, 1), (0, 1))]
+        bm.faces.new([loose[i] for i in (0, 1, 4, 5)]); bm.faces.new([loose[i] for i in (1, 2, 3, 4)])
+    o = from_bm(name, fill); o.data.materials.clear(); o.data.materials.append(trim_mat)
+    for loop, d in zip(o.data.loops, o.data.uv_layers[0].data):
+        x, y, _ = o.data.vertices[loop.vertex_index].co
+        d.uv = (0.1 * x, 0.1 * y + (0.04 if x > 1.5 and y > 5.5 else 0))  # a far corner off: straightening would move it
+    return o
+def edit_select(o, faces):
+    select(o); bpy.ops.object.mode_set(mode="EDIT"); bpy.ops.mesh.select_all(action="DESELECT")
+    bm = bmesh.from_edit_mesh(o.data); bm.faces.ensure_lookup_table()
+    for i in faces: bm.faces[i].select_set(True)
+    bmesh.update_edit_mesh(o.data)
+def corners_of(o, faces):
+    return np.concatenate([np.arange(o.data.polygons[i].loop_start, o.data.polygons[i].loop_start + o.data.polygons[i].loop_total) for i in faces])
+
+wall = panel("TrimWall", 4.0, 0.5, 8)
+strip_faces, loose_faces = list(range(8)), [8, 9]
+before_loose = uv_of(wall)[corners_of(wall, loose_faces)]
+edit_select(wall, strip_faces)
+note = uvs.map_to_trim(wall, 2, TRIM)
+in_edit = bpy.context.mode == "EDIT_MESH"
+still_selected = [f.index for f in bmesh.from_edit_mesh(wall.data).faces if f.select]
+bpy.ops.object.mode_set(mode="OBJECT")
+p = uv_of(wall)[corners_of(wall, strip_faces)]
+check("Map to Trim: the island fills strip 2 in V, from U = 0", abs(p[:, 1].min() - 0.5) < 1e-4 and abs(p[:, 1].max() - 0.7) < 1e-4
+      and abs(p[:, 0].min()) < 1e-4, f"{note} u {p[:, 0].min():.4f}..{p[:, 0].max():.4f} v {p[:, 1].min():.4f}..{p[:, 1].max():.4f}")
+check("Map to Trim: uniform scale, the long side along U (4 m x 0.5 m -> 8:1)", abs(np.ptp(p[:, 0]) / np.ptp(p[:, 1]) - 8) < 0.05,
+      f"{np.ptp(p[:, 0]) / np.ptp(p[:, 1]):.3f}")
+check("Map to Trim: straight rails, every V on a strip edge", np.all(np.minimum(abs(p[:, 1] - 0.5), abs(p[:, 1] - 0.7)) < 1e-4),
+      str(sorted(set(np.round(p[:, 1], 4)))))
+check("Map to Trim: unselected faces keep their UVs", np.allclose(uv_of(wall)[corners_of(wall, loose_faces)], before_loose))
+check("Map to Trim: back in Edit Mode with the same selection", in_edit and still_selected == strip_faces, f"{in_edit} {still_selected}")
+tall = panel("TrimTall", 0.5, 4.0, 1)
+edit_select(tall, [0]); uvs.map_to_trim(tall, 3, TRIM); bpy.ops.object.mode_set(mode="OBJECT")
+q = uv_of(tall)[corners_of(tall, [0])]
+check("Map to Trim: an island taller than wide is turned onto U", np.ptp(q[:, 0]) > np.ptp(q[:, 1]) and abs(q[:, 1].max() - 0.5) < 1e-4, str(np.round(q, 3)))
+def refused(o, faces, strip, cfg=TRIM):
+    uv0 = uv_of(o).copy()
+    edit_select(o, faces)
+    try:
+        uvs.map_to_trim(o, strip, cfg); why = None
+    except ValueError as e:
+        why = str(e)
+    mode = bpy.context.mode; bpy.ops.object.mode_set(mode="OBJECT")
+    return why, np.array_equal(uv_of(o), uv0) and mode == "EDIT_MESH"
+plain = panel("PlainWall", 2.0, 0.5, 2); plain.data.materials.append(bpy.data.materials.new("Brick"))
+plain.data.polygons[1].material_index = 1
+cases = {"no faces": refused(wall, [], 1), "strip 4 of 3": refused(wall, [0], 4), "two materials": refused(plain, [0, 1], 1),
+         "no strips": refused(plain, [1], 1), "no strips in the profile": refused(wall, [0], 1, CFG)}
+check("Map to Trim: refuses with a reason and touches nothing (no faces, no such strip, two materials, a material or profile without strips)",
+      all(why and same for why, same in cases.values()), str(cases))
+
+layout = quads("TrimLayout", [[(0.0, 0.51), (2.0, 0.51), (2.0, 0.69), (0.0, 0.69)],   # inside strip 2
+                              [(0.0, 0.66), (1.0, 0.66), (1.0, 0.8), (0.0, 0.8)],     # across strips 2 and 1
+                              [(0.0, 0.71), (1.0, 0.71), (1.0, 0.74), (0.0, 0.74)],   # in the gap between strips
+                              [(0.0, 1.76), (1.0, 1.76), (1.0, 1.99), (0.0, 1.99)]],  # strip 1, one tile up
+               trim_mat)
+r = [m for m in messages(uv_checks.check_uv_layout([layout], TRIM), "uv_layout") if "strip" in m[1]]
+check("trim check: islands across a strip edge or between strips warn; inside one, also a tile up, don't",
+      len(r) == 1 and r[0][0] == "WARNING" and "2 UV island" in r[0][1], str(r))
+nan_trim = quads("TrimNaN", [[(0.0, 0.51), (2.0, 0.51), (2.0, float("nan")), (0.0, 0.69)]], trim_mat)
+try:
+    r = [m for m in messages(uv_checks.check_uv_layout([nan_trim], TRIM), "uv_layout") if "strip" in m[1]]
+except (ValueError, OverflowError) as e:
+    r = f"crashed: {e}"
+check("trim check: a NaN UV on a trim island doesn't stop the check (it counts as off its strip)",
+      isinstance(r, list) and len(r) == 1, str(r))
+sheet =quads("SheetPanel", [square(1.5, 0.2, 0.3)], bpy.data.materials.new("Panel_Sheet"))
+s = messages(uv_checks.check_uv_layout([sheet], TRIM), "uv_layout")
+check("trim check: a material with strips counts as tiling, whatever its name", not any("outside" in m[1] for m in s)
+      and any("tiling/trim" in m[1] for m in s), str(s))
+select(wall); bpy.ops.object.mode_set(mode="EDIT"); bpy.ops.mesh.select_all(action="SELECT")
+try:
+    trim_ret = bpy.ops.asset_validator.map_to_trim(strip=1)
+except RuntimeError as e:  # an operator that reports an ERROR raises here: that is its CANCELLED
+    trim_ret = {"CANCELLED"} if "no strips" in str(e) else str(e)
+check("Map to Trim operator: with no strips in the profile it cancels and stays in Edit Mode",
+      trim_ret == {"CANCELLED"} and bpy.context.mode == "EDIT_MESH", str(trim_ret))
+bpy.ops.object.mode_set(mode="OBJECT")
+for o in (wall, tall, plain, layout, sheet): bpy.data.objects.remove(o)
+
 # ---------- guided step + full validation ----------
 select(box)
 check("validate runs the UV checks", bpy.ops.asset_validator.validate() == {"FINISHED"}
