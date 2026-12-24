@@ -27,8 +27,8 @@ def check_pivot(objects: List[bpy.types.Object], config: dict) -> List[CheckResu
                 message=f"'{obj.name}' has its origin {gap:.3g} m from its geometry ({size:.3g} m across): "
                         "the engine places and rotates it around that point",
                 object_name=obj.name,
-                fix_hint="Object > Set Origin > Origin to Geometry (or to the 3D cursor at its base), then Alt+G: "
-                         "the asset moves to the world origin and its location stays applied",
+                fix_hint="Set Pivot (Base Center or Corner): the origin moves onto the asset and the asset to the world "
+                         "origin, with its collisions and LODs",
                 check_name="pivot",
             ))
     return results

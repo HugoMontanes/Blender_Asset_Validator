@@ -17,6 +17,12 @@
     "max_size": 1000.0,
     "size_description": "Metres: an asset whose largest side falls outside this range is warned (wrong units or scale)"
   },
+  "modular": {
+    "pattern": "",
+    "grid": 1.0,
+    "tolerance": 0.001,
+    "_description": "pattern: regex on asset names that marks modular kit pieces (empty = off). Each side has to be a multiple of grid (metres; sides under half a step are thickness, not judged) within tolerance, and every open edge has to lie on a face of the piece's box"
+  },
   "uv": {
     "texture_size": 2048,
     "texel_density": 512,

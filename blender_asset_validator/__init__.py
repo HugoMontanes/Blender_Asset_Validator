@@ -15,6 +15,7 @@ from .operators.uvs import ASSET_VALIDATOR_OT_set_texel_density, ASSET_VALIDATOR
 from .operators.hard_surface import ASSET_VALIDATOR_OT_hard_surface_prep
 from .operators.bake import ASSET_VALIDATOR_OT_bake_normals, ASSET_VALIDATOR_OT_make_high
 from .operators.collision import ASSET_VALIDATOR_OT_generate_collision
+from .operators.pivot import ASSET_VALIDATOR_OT_set_pivot
 from .operators.export import ASSET_VALIDATOR_OT_export, ASSET_VALIDATOR_OT_export_bake_pairs
 from .ui.panel import ASSET_VALIDATOR_PT_main
 from .core.engine import ENGINE_ITEMS, PRESET_ITEMS
@@ -41,6 +42,7 @@ _CLASSES = (
     ASSET_VALIDATOR_OT_bake_normals,
     ASSET_VALIDATOR_OT_make_high,
     ASSET_VALIDATOR_OT_generate_collision,
+    ASSET_VALIDATOR_OT_set_pivot,
     ASSET_VALIDATOR_OT_export,
     ASSET_VALIDATOR_OT_export_bake_pairs,
     ASSET_VALIDATOR_PT_main,

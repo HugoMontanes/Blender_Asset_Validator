@@ -19,6 +19,7 @@ By default, each selected asset is exported to its own file, together with its L
 | **Pivot** | Assets whose origin is further from their geometry than their own largest side (a pivot at the base or a corner is fine): the engine places and rotates them around that point |
 | **Transforms** | Unapplied location, rotation, or scale (a NaN one too); a warning on parented parts whose link the export drops (each asset in its own file, the parent not exported, or an Unreal LOD group in its place). Fix on a root that isn't animated or driven, isn't linked from a library and doesn't share its mesh: applies its rotation and scale, and its LODs' (custom normals kept, even under a negative scale). Its children stay in place and their scale is applied; a child with no rotation of its own gets its inherited rotation applied too, while a rotated child keeps its rotation (a moving part's pivot) and has no Fix |
 | **Size** | Assets whose largest side is under `geometry.min_size` (1 cm) or over `geometry.max_size` (1 km): wrong units or scale |
+| **Modular** | Assets named by `modular.pattern` (empty = off): every side a multiple of `modular.grid` (1 m; sides under half a step are thickness, not judged), and no open edge inside the piece, off the faces of its box |
 | **Polycount** | Triangle count over the configured budget (default: 50 000) |
 | **LOD deform** | An asset that deforms with an Armature or has shape keys, with LODs that don't (Generate LODs bakes them static): in the engine they stay in the shape they were baked in |
 | **Ngons** | Faces with more than 4 vertices |
@@ -89,6 +90,10 @@ The **Engine** dropdown loads `config/engines/<engine>.json` on top of the defau
 
 - **Convex Hull**: the smallest convex shape around the vertices. Past `collision.max_hull_verts` (32) it keeps the vertices farthest apart and pushes them out until the hull holds every vertex again: about 1.2 times the full hull's volume on smooth shapes, and looser on noisy ones.
 - **Box**, **Capsule**, **Sphere**: on the asset's local axes, the capsule along the longest one. Unreal reads a capsule and a sphere from the bounds of their vertices, so a turned capsule would read wrong; use a hull for a piece at an angle. Unity and Godot only take Hull and Box (a box is a convex mesh there), and refuse the other two.
+
+### Set Pivot
+
+**Set Pivot** (a dropdown next to Generate Collision) moves each selected asset's origin to the centre of the bottom of its bounding box (**Base Center**) or to its −X −Y −Z corner (**Corner**, for modular pieces snapped edge to edge), then places the asset at the world origin. A part parented to another object stays where it is and only gets its origin moved. Its collisions (and its LODs' collisions), LODs, shape keys and high-poly meshes move with it, and the ones that shared its transform keep sharing it; its sockets and parts stay where they were on the geometry. A mesh shared with other objects, linked from another file or animated is refused. Modifiers that read the origin (Mirror) move with it, as with Blender's Set Origin.
 
 ### Heatmaps
 

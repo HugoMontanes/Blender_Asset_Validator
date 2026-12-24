@@ -7,8 +7,8 @@ APPROVED = "asset_validator_approved"  # object property: indices of the steps a
 
 # (label, what the artist should look at, check function names; None = every check)
 STEPS = [
-    ("Object setup", "Applied transforms, pivot, real-world size, names, collisions, sockets, high-poly pairs, materials and textures",
-     {"check_transforms", "check_pivot", "check_size", "check_naming", "check_collisions", "check_sockets", "check_bake_pairs", "check_materials"}),
+    ("Object setup", "Applied transforms, pivot, real-world size, modular grid, names, collisions, sockets, high-poly pairs, materials and textures",
+     {"check_transforms", "check_pivot", "check_size", "check_modular", "check_naming", "check_collisions", "check_sockets", "check_bake_pairs", "check_materials"}),
     ("Mesh integrity", "Flipped normals, loose and non-manifold geometry, zero-area faces, and what unapplied modifiers export",
      {"check_normals", "check_manifold", "check_degenerate_faces", "check_modifiers"}),
     ("Topology", "Ngons, warped quads, poles and slivers. Clean Topology / Retopologize live here",

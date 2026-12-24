@@ -1,4 +1,5 @@
 import math
+import re
 from contextlib import contextmanager
 from functools import partial
 from typing import List
@@ -6,7 +7,7 @@ from typing import List
 import bpy
 import numpy as np
 
-from ..core.mesh_utils import evaluated_triangle_count, read_array
+from ..core.mesh_utils import evaluated_triangle_count, read_array, select_in_edit_mode
 from ..core.registry import register_check
 from ..core.result import CheckResult, Severity
 from ..operations.cleanup import fix_degenerate_faces as _fix_degenerate_faces
@@ -80,6 +81,62 @@ def check_size(objects: List[bpy.types.Object], config: dict) -> List[CheckResul
                 object_name=obj.name,
                 fix_hint="Scale it to real size and apply the scale; if it really is that size, set geometry.min_size/max_size",
                 check_name="size",
+            ))
+    return results
+
+
+@register_check(roles=("asset",))
+def check_modular(objects: List[bpy.types.Object], config: dict) -> List[CheckResult]:
+    """Pieces named by modular.pattern: each side a multiple of the grid (sides under half a step are thickness,
+    not judged), and every open edge on a face of the box, where the next piece meets it."""
+    results = []
+    cfg = config.get("modular", {})
+    pattern, grid, tol = cfg.get("pattern", ""), cfg.get("grid", 1.0), cfg.get("tolerance", 0.001)
+    if not pattern or grid <= 0:
+        return results
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    for obj in objects:
+        if not re.search(pattern, obj.name):
+            continue
+        evaluated = obj.evaluated_get(depsgraph)
+        mesh = evaluated.to_mesh()  # what exports
+        try:
+            co = read_array(mesh.vertices, "co", 3) * np.abs(np.array(obj.matrix_world.to_scale(), dtype=np.float32))  # a parent's scale too
+            edges = read_array(mesh.edges, "vertices", 2, dtype=np.int64)
+            faces_per_edge = np.bincount(read_array(mesh.loops, "edge_index", dtype=np.int64), minlength=len(edges))
+        finally:
+            evaluated.to_mesh_clear()
+        if not len(co) or not np.isfinite(co).all():
+            continue
+        lo, hi = co.min(0), co.max(0)
+        size = hi - lo
+        judged = size >= grid / 2 - tol
+        if not judged.any():
+            continue
+        off = size - np.round(size / grid) * grid
+        bad = [f"{'XYZ'[a]} {size[a]:.4g} m ({off[a] * 100:+.3g} cm)" for a in range(3) if judged[a] and abs(off[a]) > tol]
+        if bad:
+            results.append(CheckResult(
+                severity=Severity.WARNING,
+                message=f"'{obj.name}' doesn't fit the {grid:g} m grid: " + ", ".join(bad),
+                object_name=obj.name,
+                fix_hint="Snap its outer vertices to the grid (Snap to Increment, Absolute Grid Snap), "
+                         "or set modular.grid to the kit's step",
+                check_name="modular",
+            ))
+        open_edges = np.flatnonzero(faces_per_edge == 1)
+        ends = co[edges[open_edges]]  # (E, 2 vertices, 3)
+        on_box = ((np.abs(ends - lo) <= tol).all(1) | (np.abs(ends - hi) <= tol).all(1))[:, judged].any(1)
+        loose = open_edges[~on_box]
+        if len(loose):
+            results.append(CheckResult(
+                severity=Severity.WARNING,
+                message=f"'{obj.name}' has {len(loose)} open edge(s) inside the piece, off the faces of its box: "
+                        "the next piece can't close that gap",
+                object_name=obj.name,
+                fix_hint="Close the hole, or move the open border onto the piece's outer faces",
+                check_name="modular",
+                select=partial(select_in_edit_mode, obj, "EDGE", loose.tolist()) if not obj.modifiers else None,  # evaluated indices
             ))
     return results
 
