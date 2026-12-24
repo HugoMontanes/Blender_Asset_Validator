@@ -46,8 +46,9 @@ Each failed check shows the offending object, a description of the problem, and 
 The addon is a Blender 4.2+ extension (`blender_manifest.toml`).
 
 1. Download or clone this repository
-2. Zip the `blender_asset_validator/` folder (or build it: `blender --command extension build --source-dir blender_asset_validator`)
-3. In Blender: **Edit > Preferences > Get Extensions > ⌄ (top right) > Install from Disk** > select the zip
+2. Fetch the wheels the manifest lists (CoACD, for Decompose; they aren't committed): `python tools/fetch_wheels.py`
+3. Build it: `blender --command extension build --source-dir blender_asset_validator` (zipping the folder by hand works too, but Blender installs the wheels only from a built extension)
+4. In Blender: **Edit > Preferences > Get Extensions > ⌄ (top right) > Install from Disk** > select the zip
 
 The panel appears in the **N-panel > Asset Validator** tab of any 3D Viewport.
 
@@ -90,6 +91,8 @@ The **Engine** dropdown loads `config/engines/<engine>.json` on top of the defau
 
 - **Convex Hull**: the smallest convex shape around the vertices. Past `collision.max_hull_verts` (32) it keeps the vertices farthest apart and pushes them out until the hull holds every vertex again: about 1.2 times the full hull's volume on smooth shapes, and looser on noisy ones.
 - **Box**, **Capsule**, **Sphere**: on the asset's local axes, the capsule along the longest one. Unreal reads a capsule and a sphere from the bounds of their vertices, so a turned capsule would read wrong; use a hull for a piece at an angle. Unity and Godot only take Hull and Box (a box is a convex mesh there), and refuse the other two.
+
+**Decompose** (next to Generate Collision) splits each selected asset into convex parts with [CoACD](https://github.com/SarahWeiii/CoACD) (MIT) and makes a hull of each, numbered after the collisions already there (`UCX_Crate_02`, `_03`...), so a concave asset (an L-shaped counter, an arch) collides along its shape instead of filling its gaps. `collision.max_hulls` (8) caps the parts, `collision.decompose_threshold` (0.05) is how concave a part may stay, and each hull keeps to `collision.max_hull_verts`. CoACD runs in its own process with progress in the status bar; Esc stops it. It ships as wheels inside the extension (Windows x64, Linux x64, macOS Apple Silicon); without them, or on Godot, whose collision names hold one hull per asset, Decompose says why and makes nothing.
 
 ### Set Pivot
 

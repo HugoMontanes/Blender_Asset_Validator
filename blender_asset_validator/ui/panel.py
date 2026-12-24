@@ -14,7 +14,8 @@ _SEVERITY_ICON = {
 
 # Tools that belong to a guided step (index into STEPS), drawn under its buttons, one list per row
 _STEP_TOOLS = {
-    0: [[("asset_validator.generate_collision", "MESH_ICOSPHERE", "shape"), ("asset_validator.set_pivot", "PIVOT_BOUNDBOX", "where")]],
+    0: [[("asset_validator.generate_collision", "MESH_ICOSPHERE", "shape"), ("asset_validator.decompose_collision", "MOD_EXPLODE")],
+        [("asset_validator.set_pivot", "PIVOT_BOUNDBOX", "where")]],
     1: [[("asset_validator.mesh_analysis", "VIEWZOOM", "analysis")]],
     2: [[("asset_validator.clean_topology", "MOD_REMESH"), ("asset_validator.retopologize", "MESH_GRID")]],
     3: [[("asset_validator.hard_surface_prep", "MOD_BEVEL")],
@@ -73,7 +74,8 @@ def _draw_all_at_once(layout):
     layout.operator("asset_validator.map_to_trim", icon="UV_FACESEL")
     collision_row = layout.row(align=True)
     collision_row.operator_menu_enum("asset_validator.generate_collision", "shape", icon="MESH_ICOSPHERE")
-    collision_row.operator_menu_enum("asset_validator.set_pivot", "where", icon="PIVOT_BOUNDBOX")
+    collision_row.operator("asset_validator.decompose_collision", icon="MOD_EXPLODE")
+    layout.operator_menu_enum("asset_validator.set_pivot", "where", icon="PIVOT_BOUNDBOX")
     layout.operator("asset_validator.make_high", icon="MOD_SUBSURF")
     bake_row = layout.row(align=True)
     bake_row.operator("asset_validator.bake_normals", icon="IMAGE_DATA")

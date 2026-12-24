@@ -1,5 +1,14 @@
 """Generate Collision: a convex hull, box, capsule or sphere around an asset (or some of its faces), named the
-way the engine profile reads collisions (collision.names). Every shape is the convex hull of a point set."""
+way the engine profile reads collisions (collision.names). Every shape is the convex hull of a point set;
+Decompose makes several, one per convex part CoACD finds."""
+import importlib.util
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
 import bmesh
 import bpy
 import numpy as np
@@ -7,6 +16,7 @@ import numpy as np
 from ..core.mesh_utils import read_array
 
 _MIN_THICKNESS = 0.01  # metres
+_WORKER = Path(__file__).with_name("decompose_worker.py")
 
 
 def generate_collision(obj: bpy.types.Object, shape: str, config: dict, faces=None) -> bpy.types.Object:
@@ -28,6 +38,79 @@ def generate_collision(obj: bpy.types.Object, shape: str, config: dict, faces=No
     mesh = bpy.data.meshes.new(template.format(owner=obj.name, n=1))
     _hull(points).to_mesh(mesh)
     return _place(obj, mesh, template)
+
+
+def coacd_site():
+    """The folder CoACD is installed in (its wheel ships with the extension), or None."""
+    spec = importlib.util.find_spec("coacd")
+    return os.path.dirname(os.path.dirname(spec.origin)) if spec and spec.origin else None
+
+
+def decompose_site(config: dict) -> str:
+    """CoACD's folder, once the profile can name several hulls per asset; ValueError says why not."""
+    template = config.get("collision", {}).get("names", {}).get("hull")
+    if not template:
+        raise ValueError("Choose an Engine first: the profile names no collision meshes")
+    if "{n" not in template:
+        raise ValueError(f"This profile names one hull per asset ({template.format(owner='<asset>')}): use Generate Collision > Hull")
+    site = coacd_site()
+    if site is None:
+        raise ValueError("CoACD isn't installed: it comes with the extension's wheels (see the README)")
+    return site
+
+
+def decompose_steps(obj: bpy.types.Object, config: dict, site: str):
+    """Generator: yields while CoACD (in `site`, from decompose_site) splits the mesh that exports into convex parts
+    in its own process (closing it kills that process); returns the collision objects, one hull per part.
+    ValueError: nothing made."""
+    cfg = config.get("collision", {})
+    template = cfg["names"]["hull"]
+    co, tris = _triangles(obj)
+    if not len(tris):
+        raise ValueError(f"'{obj.name}' has no faces to decompose")
+    folder = tempfile.mkdtemp(prefix="asset_validator_")
+    src, dst, log = (os.path.join(folder, name) for name in ("in.npz", "out.npz", "log.txt"))
+    try:
+        np.savez(src, co=co, tris=tris, threshold=cfg.get("decompose_threshold", 0.05), max_hulls=cfg.get("max_hulls", 8))
+        with open(log, "w") as err:
+            proc = subprocess.Popen([sys.executable, "-I", "-X", "utf8", str(_WORKER), site, src, dst], stdout=err, stderr=err,
+                                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        try:
+            while proc.poll() is None:
+                yield "CoACD is splitting it into convex parts"
+        finally:
+            if proc.poll() is None:  # Esc: the generator is closed mid-run
+                proc.kill()
+                proc.wait()
+        if proc.returncode or not os.path.exists(dst):
+            with open(log, encoding="utf-8", errors="replace") as err:  # the worker runs with -X utf8
+                why = (err.read().strip().splitlines() or [f"exit code {proc.returncode}"])[-1]
+            raise ValueError(f"CoACD failed on '{obj.name}': {why}")
+        with np.load(dst) as out:
+            parts = np.split(out["co"], np.cumsum(out["counts"])[:-1]) if len(out["counts"]) else []
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+    cap, made = cfg.get("max_hull_verts", 0), []
+    for points in parts:
+        if len(points) >= 4:
+            mesh = bpy.data.meshes.new(template.format(owner=obj.name, n=1))
+            _hull(_capped_hull(_thickened(points), cap)).to_mesh(mesh)
+            made.append(_place(obj, mesh, template))
+    if not made:
+        raise ValueError(f"CoACD returned no parts for '{obj.name}'")
+    return made
+
+
+def _triangles(obj):
+    """Vertices and triangles of the mesh that exports."""
+    evaluated = obj.evaluated_get(bpy.context.evaluated_depsgraph_get())
+    mesh = evaluated.to_mesh()
+    try:
+        mesh.calc_loop_triangles()
+        return (read_array(mesh.vertices, "co", 3, np.float64),
+                read_array(mesh.loop_triangles, "vertices", 3, np.int64))
+    finally:
+        evaluated.to_mesh_clear()
 
 
 def _points(obj, faces) -> np.ndarray:

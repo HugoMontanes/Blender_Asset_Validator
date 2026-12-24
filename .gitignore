@@ -30,3 +30,6 @@ Thumbs.db
 demo/Showroom.blend
 demo/Showroom_check.txt
 demo/bakes/
+
+# Downloaded by tools/fetch_wheels.py
+blender_asset_validator/wheels/

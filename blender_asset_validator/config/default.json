@@ -82,6 +82,9 @@
   },
   "collision": {
     "max_hull_verts": 32,
+    "max_hulls": 8,
+    "decompose_threshold": 0.05,
+    "decompose_description": "Decompose (CoACD): at most max_hulls convex parts per asset; decompose_threshold is how concave a part may stay (0.01 follows the shape closely with many parts, 0.2 gives few)",
     "max_hull_verts_description": "Generate Collision: a convex hull with more vertices is simplified to this many, still enclosing the mesh (0 = no limit). Engines cap hulls too (PhysX at 255)",
     "names_description": "Generate Collision names per shape (hull, box, capsule, sphere): {owner} is the asset, {n:02d} the next free index. Set by the Engine dropdown; a shape with no name is refused"
   },

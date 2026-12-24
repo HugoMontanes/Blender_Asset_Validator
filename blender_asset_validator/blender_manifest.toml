@@ -12,5 +12,12 @@ blender_version_min = "4.2.0"
 license = ["SPDX:MIT"]
 tags = ["Game Engine", "Mesh", "Pipeline"]
 
+# CoACD (MIT), for Decompose. Not committed: python tools/fetch_wheels.py downloads them
+wheels = [
+  "./wheels/coacd-1.0.14-cp39-abi3-win_amd64.whl",
+  "./wheels/coacd-1.0.14-cp39-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+  "./wheels/coacd-1.0.14-cp39-abi3-macosx_11_0_arm64.whl",
+]
+
 [permissions]
 files = "Export FBX/glTF files and validation reports"

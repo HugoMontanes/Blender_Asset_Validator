@@ -1,9 +1,64 @@
 import bpy
 
+from . import ObjectModeOnly, Steps
 from ..core.engine import load_config
+from ..core.mesh_utils import repair_invalid
 from ..core.state import clear_results
-from ..operations.collision import generate_collision
+from ..operations.collision import decompose_site, decompose_steps, generate_collision
+from ..ui.redraw import redraw_view3d
 from .uvs import asset_meshes
+
+
+class ASSET_VALIDATOR_OT_decompose_collision(ObjectModeOnly, Steps, bpy.types.Operator):
+    bl_idname = "asset_validator.decompose_collision"
+    bl_label = "Decompose"
+    bl_description = (
+        "Split each selected asset into convex parts (CoACD) and make a collision hull of each, named for the "
+        "Engine (UCX_<asset>_01, _02...): a concave asset collides along its shape. Runs in the background; Esc cancels"
+    )
+    bl_options = {"REGISTER", "UNDO"}
+
+    def _begin(self, context) -> bool:
+        self._config = load_config()
+        self._objects = asset_meshes(context.selected_objects, self._config)
+        if not self._objects:
+            self.report({"ERROR"}, "Select an asset mesh: LODs and collision meshes get no collision of their own")
+            return False
+        try:
+            self._site = decompose_site(self._config)
+        except ValueError as e:  # the profile or the install: once, not once per asset
+            self.report({"ERROR"}, str(e))
+            return False
+        repair_invalid(self._objects, self)
+        self._made, self._failed = [], []
+        return True
+
+    def _work(self):
+        for number, obj in enumerate(self._objects, 1):  # one refused or failed doesn't stop the others
+            name, steps = obj.name, decompose_steps(obj, self._config, self._site)
+            try:
+                while True:
+                    yield f"Decompose '{name}' ({number}/{len(self._objects)}): {next(steps)} — Esc to cancel"
+            except StopIteration as end:
+                self._made.append((name, end.value))
+            except ValueError as e:
+                self._failed.append(str(e))
+            except OSError as e:  # no temp folder, the worker couldn't start, an antivirus holding its output
+                self._failed.append(f"'{name}': {e}")
+            finally:
+                steps.close()
+
+    def _finish(self, context):
+        clear_results()  # new collision meshes change what the collision checks see
+        redraw_view3d(context)
+        done = "; ".join(f"'{name}': {len(parts)} part(s)" for name, parts in self._made)
+        if self._cancelled:
+            self.report({"WARNING"}, "Decompose cancelled" + (f", kept {done}" if done else ""))
+        elif self._failed:
+            self.report({"WARNING"} if self._made else {"ERROR"}, "; ".join(([done] if done else []) + self._failed))
+        else:
+            self.report({"INFO"}, done)
+        return {"FINISHED"} if self._made else {"CANCELLED"}
 
 
 class ASSET_VALIDATOR_OT_generate_collision(bpy.types.Operator):
