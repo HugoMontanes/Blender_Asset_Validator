@@ -15,6 +15,7 @@ _SEVERITY_ICON = {
 # Tools that belong to a guided step (index into STEPS), drawn under its buttons, one list per row
 _STEP_TOOLS = {
     0: [[("asset_validator.generate_collision", "MESH_ICOSPHERE", "shape"), ("asset_validator.set_pivot", "PIVOT_BOUNDBOX", "where")]],
+    1: [[("asset_validator.mesh_analysis", "VIEWZOOM", "analysis")]],
     2: [[("asset_validator.clean_topology", "MOD_REMESH"), ("asset_validator.retopologize", "MESH_GRID")]],
     3: [[("asset_validator.hard_surface_prep", "MOD_BEVEL")],
         [("asset_validator.auto_unwrap", "UV"), ("asset_validator.set_texel_density", "TEXTURE")],
@@ -78,6 +79,7 @@ def _draw_all_at_once(layout):
     bake_row.operator("asset_validator.bake_normals", icon="IMAGE_DATA")
     bake_row.operator("asset_validator.export_bake_pairs", icon="EXPORT")
     _draw_heatmap_row(layout)
+    layout.operator_menu_enum("asset_validator.mesh_analysis", "analysis", icon="VIEWZOOM")
 
     if results is None:
         layout.separator()

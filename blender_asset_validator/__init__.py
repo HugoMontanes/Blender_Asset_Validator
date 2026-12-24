@@ -8,7 +8,7 @@ from .operators.validate import ASSET_VALIDATOR_OT_validate, ASSET_VALIDATOR_OT_
 from .operators.fix import (
     ASSET_VALIDATOR_OT_fix_result, ASSET_VALIDATOR_OT_select_result, ASSET_VALIDATOR_OT_fix_all, ASSET_VALIDATOR_OT_waive_result,
 )
-from .operators.heatmap import ASSET_VALIDATOR_OT_show_heatmap, ASSET_VALIDATOR_OT_clear_heatmap
+from .operators.heatmap import ASSET_VALIDATOR_OT_show_heatmap, ASSET_VALIDATOR_OT_clear_heatmap, ASSET_VALIDATOR_OT_mesh_analysis
 from .operators.lod import ASSET_VALIDATOR_OT_generate_lods
 from .operators.topology import ASSET_VALIDATOR_OT_clean_topology, ASSET_VALIDATOR_OT_retopologize
 from .operators.uvs import ASSET_VALIDATOR_OT_set_texel_density, ASSET_VALIDATOR_OT_auto_unwrap, ASSET_VALIDATOR_OT_map_to_trim
@@ -32,6 +32,7 @@ _CLASSES = (
     ASSET_VALIDATOR_OT_waive_result,
     ASSET_VALIDATOR_OT_show_heatmap,
     ASSET_VALIDATOR_OT_clear_heatmap,
+    ASSET_VALIDATOR_OT_mesh_analysis,
     ASSET_VALIDATOR_OT_generate_lods,
     ASSET_VALIDATOR_OT_clean_topology,
     ASSET_VALIDATOR_OT_retopologize,

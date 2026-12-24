@@ -95,6 +95,10 @@ The **Engine** dropdown loads `config/engines/<engine>.json` on top of the defau
 
 **Set Pivot** (a dropdown next to Generate Collision) moves each selected asset's origin to the centre of the bottom of its bounding box (**Base Center**) or to its −X −Y −Z corner (**Corner**, for modular pieces snapped edge to edge), then places the asset at the world origin. A part parented to another object stays where it is and only gets its origin moved. Its collisions (and its LODs' collisions), LODs, shape keys and high-poly meshes move with it, and the ones that shared its transform keep sharing it; its sockets and parts stay where they were on the geometry. A mesh shared with other objects, linked from another file or animated is refused. Modifiers that read the origin (Mirror) move with it, as with Blender's Set Origin.
 
+### Mesh Analysis
+
+**Mesh Analysis** (a dropdown in step 2, Mesh integrity, and under Heatmap) turns on Blender's own Mesh Analysis overlay instead of reimplementing it: **Thickness**, **Intersect**, **Distortion**, **Sharp** or **Overhang**, red where it's worst. The overlay only draws in Edit Mode, so the selected meshes enter it (invalid mesh data is repaired first); **Off** hides it and goes back to Object Mode. The limits are Blender's, under Overlays > Mesh Analysis.
+
 ### Heatmaps
 
 **Heatmap** colors the selected meshes by a metric (blue fine, red bad, gray not applicable): *Quad Warp*, *Triangle Quality*, *Texel Density* (too dense or too sparse against the target) and *UV Stretch*. It's a temporary color attribute (`AV_heat`) shown with Solid shading > Attribute; the ✕ button removes it, and Export strips it so it never reaches the engine.
