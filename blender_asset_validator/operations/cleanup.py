@@ -1,11 +1,16 @@
+from types import SimpleNamespace
 from typing import List, Optional
 
 import bpy
 import bmesh
 import numpy as np
 
-from ..core.mesh_utils import read_array
+from mathutils.bvhtree import BVHTree
+from mathutils.kdtree import KDTree
+
+from ..core.mesh_utils import modifiers_off, read_array, to_world
 from .topology import loose_parts
+from .uvs import _components
 
 
 def fix_degenerate_faces(obj: bpy.types.Object, config: dict) -> Optional[str]:
@@ -237,3 +242,130 @@ def triangulate_warped(obj: bpy.types.Object, max_warp: float) -> Optional[str]:
     if not faces:
         return None
     return f"triangulated {len(faces)} warped quad(s)" + (f", dropped {len(copies)} that copied a face already there" if copies else "")
+
+
+def surface_faults(obj: bpy.types.Object, weld: float, min_piece: float) -> dict:
+    """On the mesh that exports, in world metres: faces lying on another facing the same way ("overlapping"),
+    faces passing through their own piece ("intersecting"), vertices resting on an open edge that isn't theirs,
+    on a surface that carries on from the edge's face ("t_junctions", vertex indices), and pieces under
+    `min_piece` across ("tiny"). Face indices otherwise."""
+    m = _exported(obj)
+    co, tris, tri_face, edges = m.co, m.tris, m.tri_face, m.edges
+    none = np.empty(0, np.int64)
+    if not len(tris):
+        return dict(overlapping=none, intersecting=none, t_junctions=none, tiny=none)
+    # Centred: the BVH and KD-tree keep float32, a few µm off at 100 m from the origin, wider than the 1 µm the
+    # overlap test needs. shortcut: an object over ~40 m across loses it at its ends, split it if that matters
+    co = m.co = co - co.mean(0)
+    piece = _components(len(co), edges[:, 0], edges[:, 1])
+    tree = BVHTree.FromPolygons(co.tolist(), tris.tolist(), all_triangles=True)
+    corners = co[tris]
+    normal = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+    normal /= np.maximum(np.linalg.norm(normal, axis=1, keepdims=True), 1e-30)
+
+    # Each triangle's centre against what lies within `weld` of it: inside another face (the nearest point
+    # straight below, not clamped to its rim as a coplanar neighbour's is), facing the same way
+    near = tree.find_nearest_range
+    hits = [(t, u, *loc) for t, c in enumerate(corners.mean(1).tolist()) for loc, _, u, _ in near(c, weld) if u != t]
+    hits = np.array(hits, np.float64).reshape(-1, 5)
+    t, u = hits[:, 0].astype(np.int64), hits[:, 1].astype(np.int64)
+    offset = corners[t].mean(1) - hits[:, 2:]
+    along = np.abs((offset * normal[u]).sum(1))
+    sideways = np.sqrt(np.maximum((offset ** 2).sum(1) - along ** 2, 0))
+    lying = (tri_face[t] != tri_face[u]) & ((normal[t] * normal[u]).sum(1) > 0.99) & (sideways <= weld * 0.01)
+    overlapping = np.unique(np.concatenate([tri_face[t[lying]], tri_face[u[lying]]]))
+
+    # Crossing pairs in one piece; pieces passing through each other are kitbash. Pairs with a corner in common
+    # (by position: an Edge Split leaves neighbours apart in index only) just touch
+    pairs = np.array(tree.overlap(tree), np.int64).reshape(-1, 2)
+    a, b = pairs[:, 0], pairs[:, 1]
+    gap = np.linalg.norm(corners[a][:, :, None] - corners[b][:, None, :], axis=3).min((1, 2))
+    crossing = (a < b) & (tri_face[a] != tri_face[b]) & (piece[tris[a, 0]] == piece[tris[b, 0]]) & (gap > weld)
+    intersecting = np.unique(np.concatenate([tri_face[a[crossing]], tri_face[b[crossing]]]))
+
+    return dict(overlapping=overlapping, intersecting=intersecting,
+                t_junctions=_t_junctions(m, weld),
+                tiny=_tiny_pieces(co, tris, tri_face, piece, min_piece))
+
+
+def delete_tiny_pieces(obj: bpy.types.Object, config: dict) -> Optional[str]:
+    """Fixer for check_surface's tiny pieces, found again now (no modifiers: the exported faces are obj.data's)."""
+    if obj.modifiers:  # added since the check: the exported indices aren't obj.data's any more
+        return None
+    m = _exported(obj)
+    faces = _tiny_pieces(m.co, m.tris, m.tri_face, _components(len(m.co), m.edges[:, 0], m.edges[:, 1]),
+                         config.get("geometry", {}).get("min_piece_size", 0.001))
+    if not len(faces):
+        return None
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    bm.faces.ensure_lookup_table()
+    bmesh.ops.delete(bm, geom=list({v for i in faces.tolist() for v in bm.faces[i].verts}), context="VERTS")
+    bm.to_mesh(obj.data)
+    bm.free()
+    obj.data.update()
+    return f"deleted {len(faces)} face(s) of pieces under the minimum size"
+
+
+def _exported(obj) -> SimpleNamespace:
+    """The mesh that exports: world vertices, triangles and each one's face, edges, the open ones (one face),
+    and local normals, per vertex and of each open edge's face. Not posed: the rest mesh exports with the skin."""
+    with modifiers_off(obj, ("ARMATURE",)):
+        evaluated = obj.evaluated_get(bpy.context.evaluated_depsgraph_get())
+        mesh = evaluated.to_mesh()
+        try:
+            mesh.calc_loop_triangles()
+            edges = read_array(mesh.edges, "vertices", 2, np.int64)
+            loop_edge = read_array(mesh.loops, "edge_index", dtype=np.int64)
+            loop_face = np.repeat(np.arange(len(mesh.polygons)), read_array(mesh.polygons, "loop_total", dtype=np.int64))
+            is_open = np.bincount(loop_edge, minlength=len(edges)) == 1
+            edge_face = np.zeros(len(edges), np.int64)
+            edge_face[loop_edge] = loop_face  # an open edge has one face, so whichever loop wins is it
+            return SimpleNamespace(
+                co=to_world(read_array(mesh.vertices, "co", 3, np.float64), obj.matrix_world),
+                tris=read_array(mesh.loop_triangles, "vertices", 3, np.int64),
+                tri_face=read_array(mesh.loop_triangles, "polygon_index", dtype=np.int64), edges=edges,
+                open_edges=edges[is_open], vertex_normal=read_array(mesh.vertex_normals, "vector", 3, np.float64),
+                open_face_normal=read_array(mesh.polygon_normals, "vector", 3, np.float64)[edge_face[is_open]])
+        finally:
+            evaluated.to_mesh_clear()
+
+
+def _t_junctions(m: SimpleNamespace, weld) -> np.ndarray:
+    """Vertices of open edges lying on another open edge, away from its ends, where the vertex's surface carries
+    on from the edge's face (within ~25°): a part resting on another at an angle shows no crack."""
+    co, open_edges = m.co, m.open_edges
+    if not len(open_edges):
+        return np.empty(0, np.int64)
+    ends = np.unique(open_edges)
+    kd = KDTree(len(ends))
+    for i, v in enumerate(co[ends].tolist()):
+        kd.insert(v, i)
+    kd.balance()
+    p, q = co[open_edges[:, 0]], co[open_edges[:, 1]]
+    reach = (np.linalg.norm(q - p, axis=1) / 2 + weld).tolist()
+    hits = np.array([(e, i) for e, m in enumerate(((p + q) / 2).tolist()) for _, i, _ in kd.find_range(m, reach[e])],
+                    np.int64).reshape(-1, 2)
+    e, v = hits[:, 0], ends[hits[:, 1]]
+    seg, rel = q[e] - p[e], co[v] - p[e]
+    t = (rel * seg).sum(1) / np.maximum((seg ** 2).sum(1), 1e-30)
+    off = np.linalg.norm(rel - t[:, None] * seg, axis=1)
+    away = (np.linalg.norm(rel, axis=1) > weld) & (np.linalg.norm(co[v] - q[e], axis=1) > weld)
+    # shortcut: local normals; a non-uniform scale bends the angle a little, fine for a 25° tolerance
+    carries_on = np.abs((m.vertex_normal[v] * m.open_face_normal[e]).sum(1)) > 0.9
+    return np.unique(v[(t > 0) & (t < 1) & (off < weld) & away & carries_on])
+
+
+def _tiny_pieces(co, tris, tri_face, piece, min_piece) -> np.ndarray:
+    """Faces of pieces whose box diagonal is under min_piece, unless every piece is (then it's the scale)."""
+    if not len(tris):
+        return np.empty(0, np.int64)
+    used = np.unique(tris)
+    label = piece[used]
+    order = np.argsort(label, kind="stable")
+    label, pts = label[order], co[used][order]
+    starts = np.flatnonzero(np.r_[True, label[1:] != label[:-1]])
+    size = np.linalg.norm(np.maximum.reduceat(pts, starts) - np.minimum.reduceat(pts, starts), axis=1)
+    if (size < min_piece).all():
+        return np.empty(0, np.int64)
+    return np.unique(tri_face[np.isin(piece[tris[:, 0]], label[starts][size < min_piece])])

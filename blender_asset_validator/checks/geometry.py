@@ -1,13 +1,12 @@
 import math
 import re
-from contextlib import contextmanager
 from functools import partial
 from typing import List
 
 import bpy
 import numpy as np
 
-from ..core.mesh_utils import evaluated_triangle_count, read_array, select_in_edit_mode
+from ..core.mesh_utils import evaluated_triangle_count, modifiers_off, read_array, select_in_edit_mode
 from ..core.registry import register_check
 from ..core.result import CheckResult, Severity
 from ..operations.cleanup import fix_degenerate_faces as _fix_degenerate_faces
@@ -171,19 +170,6 @@ def _exported_ngons(obj) -> int:
             return int((read_array(mesh.polygons, "loop_total", dtype=np.int32) > 4).sum())
         finally:
             evaluated.to_mesh_clear()
-
-
-@contextmanager
-def modifiers_off(obj, types: tuple):
-    """obj's active modifiers of `types` switched off in the viewport while the block evaluates it."""
-    off = [m for m in obj.modifiers if m.type in types and m.show_viewport]
-    for m in off:
-        m.show_viewport = False
-    try:
-        yield
-    finally:
-        for m in off:
-            m.show_viewport = True
 
 
 @register_check

@@ -29,6 +29,7 @@ By default, each selected asset is exported to its own file, together with its L
 | **Geometry cleanup** | Degenerate / zero-area faces that should be fixed before export. Invalid mesh data (duplicate faces, a stale selection, NaN coordinates) is reported first, and its **Fix** runs Blender's own mesh validation |
 | **Topology** | Edge-flow rules: poles with 6+ edges, 3/5-edge poles on smoothly curved areas (hard corners are fine), sliver triangles, warped quads |
 | **Normals / manifold** | Faces facing against most of their part, closed parts facing inward (by signed volume), loose geometry, edges shared by 3+ faces |
+| **Surface** | On the mesh that exports, in world metres: faces lying on another facing the same way (they z-fight; a two-sided copy facing away doesn't count), faces passing through their own piece (loose pieces through each other are kitbash), pieces under `geometry.min_piece_size` (1 mm) across, whose **Fix** deletes them, and T-junctions, as INFO: a vertex resting on an open edge that isn't its own, where its surface carries on from that edge's face. Distances within `geometry.weld_distance` (0.1 mm). Select and Fix only without modifiers |
 | **Shading** | Hard edges off UV seams, GPU vertex cost |
 | **Mid-poly** | Assets without a Weighted Normal modifier, only when `hard_surface.require_weighted_normal` is set. **Fix** adds one |
 | **Collisions** | Collision meshes named after a mesh that doesn't exist (they'd be left out), and closed ones more than 1 % concave against their convex hull (Unreal collides with the hull) |
@@ -164,6 +165,9 @@ Rules are driven by `config/default.json`, with the Engine's `config/engines/<en
     "allow_ngons": false,
     "check_uvs": true,
     "check_degenerate_faces": true,
+    "check_surface": true,
+    "weld_distance": 0.0001,
+    "min_piece_size": 0.001,
     "degenerate_face_area_epsilon": 1e-10,
     "min_size": 0.01,
     "max_size": 1000.0
@@ -300,7 +304,7 @@ blender_asset_validator/
 |   |-- naming.py            # Naming, collision owners
 |   |-- transforms.py
 |   |-- geometry.py          # Polycount, ngons, degenerate faces
-|   |-- integrity.py         # Normals, manifold
+|   |-- integrity.py         # Normals, manifold, surface (z-fighting, self-intersection, T-junctions, tiny pieces)
 |   |-- topology.py          # Edge-flow rules (poles, slivers, warped quads)
 |   |-- shading.py           # Hard edges off seams, GPU vertex cost, mid-poly Weighted Normal
 |   |-- uvs.py               # UV overlap, texel density, stretch, gaps, 0-1, lightmap UV

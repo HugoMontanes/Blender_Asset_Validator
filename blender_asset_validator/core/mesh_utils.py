@@ -1,3 +1,5 @@
+from contextlib import contextmanager
+
 import bmesh
 import bpy
 import numpy as np
@@ -134,3 +136,16 @@ def select_in_edit_mode(obj: bpy.types.Object, mode: str, indices) -> None:
 
     context.tool_settings.mesh_select_mode = (mode == "VERT", mode == "EDGE", mode == "FACE")
     bpy.ops.object.mode_set(mode="EDIT")
+
+
+@contextmanager
+def modifiers_off(obj, types: tuple):
+    """obj's active modifiers of `types` switched off in the viewport while the block evaluates it."""
+    off = [m for m in obj.modifiers if m.type in types and m.show_viewport]
+    for m in off:
+        m.show_viewport = False
+    try:
+        yield
+    finally:
+        for m in off:
+            m.show_viewport = True

@@ -241,14 +241,14 @@ def row_modifiers(row):
     solid = plane("SolidifyZero", 4, 4, 1, 1)
     solid.modifiers.new("Solidify", "SOLIDIFY").thickness = 0.0
     row.add(solid, "Solidify with thickness 0: two coincident shells in the export (z-fighting, zero-volume)",
-            expect=["modifiers"], gap="The shells show as their degenerate rim; z-fighting itself isn't detected (phase 4)")
+            expect=["modifiers"], gap="The shells show as their degenerate rim; they face opposite ways, so check_surface doesn't count them as z-fighting")
 
     plank = from_bm("ArrayOverlap", cube(1.0))
     plank.data.transform(np.diag([1.0, 0.2, 0.05, 1.0]).tolist())
     a = plank.modifiers.new("Array", "ARRAY")
     a.count, a.relative_offset_displace = 6, (0.5, 0, 0)
     row.add(plank, "Array with relative offset 0.5: planks interpenetrate and coplanar faces overlap",
-            gap="Self-intersection and coplanar overlap aren't detected")
+            expect=["surface"], gap="")  # interpenetrating loose planks are kitbash: only the overlap is reported
 
     neg = from_bm("NegativeScale", cube(1.0))
     neg.scale = (-1, 1, 1)
@@ -275,7 +275,7 @@ def row_modifiers(row):
     d = disp.modifiers.new("Displace", "DISPLACE")
     d.texture, d.strength = tex, 1.2
     row.add(disp, "Flat grid + strong Displace: the export folds over itself, obj.data is flat",
-            expect=["modifiers"], gap="The fold shows as warped quads and stretch; self-intersection itself isn't detected")
+            expect=["modifiers"], gap="A Displace along the grid's normal is a height field: nothing passes through, and check_surface finds none")
 
 
 def skinned_arm():

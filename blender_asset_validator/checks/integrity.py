@@ -7,7 +7,7 @@ import bpy
 from ..core.mesh_utils import select_in_edit_mode
 from ..core.registry import register_check
 from ..core.result import CheckResult, Severity
-from ..operations.cleanup import delete_loose, fix_normals, wrong_way_faces
+from ..operations.cleanup import delete_loose, delete_tiny_pieces, fix_normals, surface_faults, wrong_way_faces
 
 
 @register_check
@@ -102,5 +102,46 @@ def check_manifold(objects: List[bpy.types.Object], config: dict) -> List[CheckR
                 select=partial(select_in_edit_mode, obj, "EDGE", fins) if fins
                 else partial(select_in_edit_mode, obj, "VERT", bowties),
             ))
+
+    return results
+
+
+_SURFACE = (  # (fault, what it indexes, severity, message, how to fix it by hand)
+    ("overlapping", "FACE", Severity.WARNING, "face(s) lying on another, facing the same way: they z-fight in the engine",
+     "Delete one of each pair, or move it off the surface by more than geometry.weld_distance"),
+    ("intersecting", "FACE", Severity.WARNING, "face(s) passing through their own piece: shading, bakes and LODs break there",
+     "Mesh Analysis > Intersect shows them. Often a fold from a Displace or a collapsed LOD"),
+    # INFO: real models keep many with no crack showing, and a warning per T would bury the rest
+    ("t_junctions", "VERT", Severity.INFO, "vertex(es) resting on an open edge that isn't theirs (T-junction): a crack can show along it",
+     "Knife (K) the edge at the vertex, then Merge by Distance"),
+    ("tiny", "FACE", Severity.WARNING, "face(s) in pieces under geometry.min_piece_size across: leftovers of a Boolean or a decimation",
+     "Fix deletes them; by hand: select one, Ctrl+L, Delete"),
+)
+
+
+@register_check
+def check_surface(objects: List[bpy.types.Object], config: dict) -> List[CheckResult]:
+    """What the mesh that exports does wrong in space: faces lying on each other, a piece passing through
+    itself, T-junctions and pieces too small to see. Rules: cleanup.surface_faults."""
+    results = []
+    cfg = config.get("geometry", {})
+    if not cfg.get("check_surface", True):
+        return results
+
+    for obj in objects:
+        faults = surface_faults(obj, cfg.get("weld_distance", 0.0001), cfg.get("min_piece_size", 0.001))
+        own = not obj.modifiers  # the indices are the exported mesh's: obj.data's only without modifiers
+        for fault, mode, severity, message, hint in _SURFACE:
+            found = faults[fault].tolist()
+            if found:
+                results.append(CheckResult(
+                    severity=severity,
+                    message=f"'{obj.name}' has {len(found)} {message}",
+                    object_name=obj.name,
+                    fix_hint=hint if own or fault != "tiny" else "Apply the modifiers first, then Fix deletes them",
+                    check_name="surface",
+                    fix=partial(delete_tiny_pieces, obj, config) if fault == "tiny" and own else None,
+                    select=partial(select_in_edit_mode, obj, mode, found) if own else None,
+                ))
 
     return results

@@ -4,10 +4,9 @@ from typing import List
 import bpy
 import numpy as np
 
-from ..core.mesh_utils import read_array
+from ..core.mesh_utils import modifiers_off, read_array
 from ..core.registry import get_checks, register_check
 from ..core.result import CheckResult, Severity
-from .geometry import modifiers_off
 
 # The checks that read obj.data; polycount, ngons and shading already read what exports
 _MESH_CHECKS = ("check_degenerate_faces", "check_normals", "check_manifold", "check_materials", "check_topology",
