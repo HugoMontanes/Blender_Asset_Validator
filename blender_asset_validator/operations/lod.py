@@ -204,9 +204,10 @@ _MAX_SAMPLES = 20_000  # vertices compared per mesh: ~0.1 s, and a 191k-tri car 
 STRAY = "asset_validator_lod_stray"  # on a LOD past lod.max_deviation: how far it strays, in % of the source's size
 
 
-def _shape(mesh: bpy.types.Mesh, matrix):
+def _shape(mesh: bpy.types.Mesh, matrix, every: bool = False):
     """(sampled world vertices, BVH of the world triangles, bbox diagonal) of `mesh` placed by `matrix`, so an
-    object's scale counts as it's seen. None without faces: no surface to compare."""
+    object's scale counts as it's seen. None without faces: no surface to compare. `every`: all the vertices,
+    for a per-face map (a thin lost strap can fall between samples)."""
     if not mesh.polygons:
         return None
     mesh.calc_loop_triangles()
@@ -215,7 +216,7 @@ def _shape(mesh: bpy.types.Mesh, matrix):
     tree = BVHTree.FromPolygons(co.tolist(), tris.tolist())
     co = co[np.isfinite(co).all(axis=1)]  # a NaN vertex or transform has no distance to measure
     diagonal = float(np.linalg.norm(np.ptp(co, axis=0))) if len(co) else 0.0
-    return co[::-(-len(co) // _MAX_SAMPLES) or 1], tree, diagonal or 1.0
+    return co if every else co[::-(-len(co) // _MAX_SAMPLES) or 1], tree, diagonal or 1.0
 
 
 def _stray(base, lod) -> float:
@@ -232,6 +233,45 @@ def _stray(base, lod) -> float:
         return float(np.percentile(d, 99)) if d else 0.0
 
     return max(far(base[0], lod[1]), far(lod[0], base[1])) / base[2] * 100
+
+
+def lod_strays(obj: bpy.types.Object, lods: list) -> tuple:
+    """(how far each LOD strays from obj as _stray, obj's world diagonal that's a % of), each measured on what it
+    exports. Strays of 0 when obj has no faces."""
+    base = _exported_shape(obj)
+    return [_stray(base, _exported_shape(lod)) if base else 0.0 for lod in lods], base[2] if base else 0.0
+
+
+def lod_face_strays(lod: bpy.types.Object, source: bpy.types.Object) -> np.ndarray:
+    """Per face of lod.data, how far it strays from `source` in % of its size: its triangles' corners and centres to
+    the source's surface (spikes: a centre alone reads a third of a vertex pulled out), or the source vertices whose
+    nearest point on the LOD lies in it (what was lost, every vertex)."""
+    mesh, base = lod.data, _exported_shape(source, every=True)
+    strays = np.zeros(len(mesh.polygons))
+    if base is None or not len(mesh.polygons):
+        return strays
+    mesh.calc_loop_triangles()
+    co = to_world(read_array(mesh.vertices, "co", 3, np.float64), lod.matrix_world)
+    tris = read_array(mesh.loop_triangles, "vertices", 3, np.int64)
+    tri_face = read_array(mesh.loop_triangles, "polygon_index", dtype=np.int64)
+    tree = BVHTree.FromPolygons(co.tolist(), tris.tolist(), all_triangles=True)
+    def off(points):  # distance of each point to the source's surface, 0 where there's none
+        return np.nan_to_num(np.array([base[1].find_nearest(p)[3] for p in points.tolist()], np.float64))
+    spikes = np.maximum(off(co)[tris].max(1), off(co[tris].mean(1)))
+    np.maximum.at(strays, tri_face, spikes)
+    lost = [tree.find_nearest(p)[2:] for p in base[0].tolist()]  # (the LOD triangle it lands in, how far)
+    lost = np.array([(t, d) for t, d in lost if t is not None and d is not None and math.isfinite(d)], np.float64).reshape(-1, 2)
+    np.maximum.at(strays, tri_face[lost[:, 0].astype(np.int64)], lost[:, 1])
+    return strays / base[2] * 100
+
+
+def _exported_shape(obj: bpy.types.Object, every: bool = False):
+    """_shape of the mesh obj exports (modifiers applied), in the world."""
+    evaluated = obj.evaluated_get(bpy.context.evaluated_depsgraph_get())
+    try:
+        return _shape(evaluated.to_mesh(), obj.matrix_world, every)
+    finally:
+        evaluated.to_mesh_clear()
 
 
 def _write_protect_group(obj: bpy.types.Object) -> None:

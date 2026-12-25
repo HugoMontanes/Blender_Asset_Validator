@@ -35,6 +35,8 @@ for segments in (64, 256, 512):
     obj = bpy.data.objects.new(f"Sphere{segments}", mesh)
     bpy.context.scene.collection.objects.link(obj)
     obj.data.materials.append(bpy.data.materials.new("M"))
+    lod = bpy.data.objects.new(f"Sphere{segments}_LOD1", mesh.copy())  # for check_lod_error: a LOD as dense as its asset, the worst case
+    bpy.context.scene.collection.objects.link(lod)
     say(f"== {sum(len(p.vertices) - 2 for p in mesh.polygons):,} tris")
     total = 0.0
     for check in get_checks():

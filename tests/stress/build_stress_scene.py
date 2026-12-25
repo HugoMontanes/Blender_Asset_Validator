@@ -665,7 +665,8 @@ def row_pipeline(row):
     manual_lod = rock("RockManual_LOD1", 3)
     manual_lod.location.x = 2.4
     row.add(manual, "Artist-made LOD named RockManual_LOD1 (no add-on marker): a LOD, exported in RockManual's file",
-            extra=[manual_lod], select=["RockManual", "RockManual_LOD1"], tools=["validate", "export"])  # its export grouping is tested in check_validation
+            extra=[manual_lod], select=["RockManual", "RockManual_LOD1"], tools=["validate", "export"],
+            expect=["lod_error"])  # 2.4 m to the side: the export keeps it there. Its export grouping is tested in check_validation
 
 
 # --------------------------------------------------------------------------------------------- 10

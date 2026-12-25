@@ -6,12 +6,12 @@ from typing import List
 import bpy
 import numpy as np
 
-from ..core.mesh_utils import evaluated_triangle_count, modifiers_off, read_array, select_in_edit_mode
+from ..core.mesh_utils import evaluated_triangle_count, invalid_mesh, modifiers_off, read_array, select_in_edit_mode
 from ..core.registry import register_check
 from ..core.result import CheckResult, Severity
 from ..operations.cleanup import fix_degenerate_faces as _fix_degenerate_faces
 from ..operations.decimate import fix_polycount as _fix_polycount
-from ..operations.lod import lods_of
+from ..operations.lod import lod_strays, lods_of
 
 
 @register_check
@@ -54,6 +54,64 @@ def check_lod_deform(objects: List[bpy.types.Object], config: dict) -> List[Chec
                     check_name="lod_deform",
                 ))
     return results
+
+
+@register_check(roles=("asset",))
+def check_lod_error(objects: List[bpy.types.Object], config: dict) -> List[CheckResult]:
+    """How far each LOD (generated or hand-made) strays from its asset, and the screen size from which that's
+    under a pixel: Unreal's, the bounding sphere's diameter over the screen height, so 100 / (% x screen_height)."""
+    results = []
+    cfg = config.get("lod", {})
+    limit, height = cfg.get("max_deviation", 1.0), cfg.get("screen_height", 1080)
+    for obj in objects:
+        lods = lods_of(obj)
+        if not lods:
+            continue
+        broken = [lod.name for lod in lods if lod.type == "MESH" and invalid_mesh(lod.data)]  # the engine skips those
+        lods = [lod for lod in lods if lod.name not in broken]
+        strays, size = lod_strays(obj, lods)
+        summary = "; ".join([f"{lod.name} {s:.1f} % ({s * size * 10:.1f} mm), "
+                             + (_screen_size(s, height) if s <= limit else "past lod.max_deviation, no screen size")
+                             for lod, s in zip(lods, strays)] + [f"{name} can't be measured: its mesh is invalid" for name in broken])
+        results.append(CheckResult(
+            severity=Severity.INFO,
+            message=f"'{obj.name}' LODs (99% of the surface within; same as the asset when under 1 px): {summary}",
+            object_name=obj.name,
+            fix_hint=f"Set those screen sizes in the engine (or larger ones, to save more). lod.screen_height: {height} px",
+            check_name="lod_error",
+        ))
+        for lod, s in zip(lods, strays):
+            if s > limit:
+                # Origins, not boxes: a LOD that lost a part moves its box. The export keeps it there
+                apart = (lod.matrix_world.translation - obj.matrix_world.translation).length
+                moved = size and apart / size * 100 > limit
+                results.append(CheckResult(
+                    severity=Severity.WARNING,
+                    message=f"'{lod.name}' strays {s:.1f} % of its asset's size from '{obj.name}' (limit lod.max_deviation {limit:g} %)"
+                            + (f": it sits {apart:.2f} m from it, and jumps there in the engine when it switches" if moved else ""),
+                    object_name=lod.name,
+                    fix_hint="Move it onto its asset" if moved else
+                             "Heatmap > LOD Error on it shows where. Generated: a higher ratio. Hand-made: fix it there",
+                    check_name="lod_error",
+                ))
+        for (a, sa), (b, sb) in zip(zip(lods, strays), zip(lods[1:], strays[1:])):
+            # As shown: noise between two good LODs doesn't count. One past the limit already has its own warning
+            if round(sa, 1) > round(sb, 1) and sa <= limit:
+                results.append(CheckResult(
+                    severity=Severity.WARNING,
+                    message=f"'{a.name}' strays more ({sa:.1f} %) than the next LOD, '{b.name}' ({sb:.1f} %): "
+                            "it spends more triangles to look worse",
+                    object_name=a.name,
+                    fix_hint="Regenerate the LODs, or remake that one by hand",
+                    check_name="lod_error",
+                ))
+    return results
+
+
+def _screen_size(stray: float, height: int) -> str:
+    """Where a LOD that strays `stray` % is under a pixel off: past 1, even filling the screen."""
+    s = 100 / (stray * height) if stray else float("inf")
+    return f"from screen size {s:.2f}" if s < 1 else "at any screen size"
 
 
 def _skinned(obj) -> bool:

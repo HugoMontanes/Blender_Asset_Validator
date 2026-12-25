@@ -22,6 +22,7 @@ By default, each selected asset is exported to its own file, together with its L
 | **Modular** | Assets named by `modular.pattern` (empty = off): every side a multiple of `modular.grid` (1 m; sides under half a step are thickness, not judged), and no open edge inside the piece, off the faces of its box |
 | **Polycount** | Triangle count over the configured budget (default: 50 000) |
 | **LOD deform** | An asset that deforms with an Armature or has shape keys, with LODs that don't (Generate LODs bakes them static): in the engine they stay in the shape they were baked in |
+| **LOD error** | How far each LOD (generated or a hand-made `<asset>_LOD1`) strays from its asset, both ways, on what exports (99 % of the surface within, in % of its size and in mm), and the screen size from which it's under a pixel off: Unreal's, `100 / (% x lod.screen_height)`. A warning past `lod.max_deviation`, and when a LOD strays more than the next one |
 | **Ngons** | Faces with more than 4 vertices |
 | **UVs** | Missing UV maps, a UV0 with every UV on one point (never unwrapped), overlapping UV0 islands. A face stacked exactly on another face of a different loose piece (foliage cards) or of its own UV island (a mirror welded at the centre) shares its texels on purpose and doesn't count; faces of one piece stacked across islands (UV > Reset) still do. The UV layout INFO line counts the stacked faces |
 | **UV layout** | UV0 islands off the object's own texel density (±`texel_tolerance`: textures that don't match inside one asset; an object evenly off the profile's target, px/m at `uv.texture_size`, is said in the INFO line), islands that stretch (area or angles), islands closer than `min_island_gap_px` to another (colours bleed in the mipmaps; measured on the texture's pixel grid), islands outside 0–1 (tiling materials and UDIM tiles allowed; tiling islands are not judged on density or stretch), islands on a trim sheet (`uv.trim_sheets`) that cross a strip edge or sit in no strip. Also reports each object's median texel density |
@@ -105,7 +106,7 @@ The **Engine** dropdown loads `config/engines/<engine>.json` on top of the defau
 
 ### Heatmaps
 
-**Heatmap** colors the selected meshes by a metric (blue fine, red bad, gray not applicable): *Quad Warp*, *Triangle Quality*, *Texel Density* (too dense or too sparse against the target) and *UV Stretch*. It's a temporary color attribute (`AV_heat`) shown with Solid shading > Attribute; the ✕ button removes it, and Export strips it so it never reaches the engine.
+**Heatmap** colors the selected meshes by a metric (blue fine, red bad, gray not applicable): *Quad Warp*, *Triangle Quality*, *Texel Density* (too dense or too sparse against the target), *UV Stretch* and *LOD Error* (on a LOD: the faces that stray from its asset, spikes or detail lost). It's a temporary color attribute (`AV_heat`) shown with Solid shading > Attribute; the ✕ button removes it, and Export strips it so it never reaches the engine.
 
 ### Hard surface and UV tools
 
@@ -210,6 +211,8 @@ Rules are driven by `config/default.json`, with the Engine's `config/engines/<en
   },
   "lod": {
     "clean_topology": false,
+    "max_deviation": 1.0,
+    "screen_height": 1080,
     "levels": [{"suffix": "_LOD1", "ratio": 0.5}, {"suffix": "_LOD2", "ratio": 0.25}, {"suffix": "_LOD3", "ratio": 0.1}]
   },
   "export": {

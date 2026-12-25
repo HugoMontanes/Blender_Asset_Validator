@@ -7,7 +7,9 @@ import bpy
 import numpy as np
 
 from ..core.mesh_utils import read_array
+from ..core.roles import lod_source
 from .cleanup import quad_warps
+from .lod import lod_face_strays
 from .uvs import median_density, uv_stats
 
 HEAT = "AV_heat"
@@ -72,12 +74,22 @@ def _uv_stretch(obj: bpy.types.Object, config: dict) -> np.ndarray:
                       stats["face_angle_stretch"] / cfg.get("max_angle_stretch", 10.0)) / 2
 
 
+
+def _lod_error(obj: bpy.types.Object, config: dict) -> np.ndarray:
+    """A LOD's faces by how far they stray from its asset, spikes or what was lost: past the middle of the ramp
+    means over lod.max_deviation. Gray on anything that isn't a LOD."""
+    source = lod_source(obj)
+    if source is None:
+        return np.full(len(obj.data.polygons), np.nan)
+    return lod_face_strays(obj, source) / (2 * config.get("lod", {}).get("max_deviation", 1.0))
+
 # id: (label, description, per-face values in 0..1 or NaN)
 METRICS = {
     "WARP": ("Quad Warp", "Quads bent across their diagonal: the engine and the baker may split them differently", _warp),
     "TRI_QUALITY": ("Triangle Quality", "Thin, sliver triangles: shading artifacts and wasted GPU work", _triangle_quality),
     "TEXEL_DENSITY": ("Texel Density", "Faces whose texture resolution is off the target, too dense or too blurry", _texel_density),
     "UV_STRETCH": ("UV Stretch", "Faces whose UVs distort the texture (area or angles)", _uv_stretch),
+    "LOD_ERROR": ("LOD Error", "On a LOD: faces that stray from its asset, spikes or detail lost", _lod_error),
 }
 
 
