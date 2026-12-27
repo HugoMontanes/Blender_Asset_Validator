@@ -19,7 +19,9 @@ def check_shading(objects: List[bpy.types.Object], config: dict) -> List[CheckRe
     free (the seam split it already); off a seam it costs vertices and the normal
     map has to fight the shading split (Polycount: hard edges go on UV seams)."""
     results = []
-    if not config.get("geometry", {}).get("check_shading", True):
+    advice = config.get("geometry", {}).get("check_shading", True)
+    cap = config.get("geometry", {}).get("max_gpu_vertices", 0)  # a hard limit: it stays with the advice off
+    if not advice and not cap:
         return results
 
     for obj in objects:
@@ -31,11 +33,11 @@ def check_shading(objects: List[bpy.types.Object], config: dict) -> List[CheckRe
         try:
             stats = shading_stats(mesh)
             hard = stats["hard_off_seam"]
-            selectable = _original_edges(mesh, obj.data, hard) if hard else None
+            selectable = _original_edges(mesh, obj.data, hard) if hard and advice else None
         finally:
             evaluated.to_mesh_clear()
 
-        if hard:
+        if hard and advice:
             results.append(CheckResult(
                 severity=Severity.WARNING,
                 message=f"'{obj.name}' has {len(hard)} hard edge(s) not on a UV seam",
@@ -44,6 +46,17 @@ def check_shading(objects: List[bpy.types.Object], config: dict) -> List[CheckRe
                 check_name="shading",
                 select=partial(select_in_edit_mode, obj, "EDGE", selectable) if selectable is not None else None,
             ))
+        if cap and stats["gpu_verts"] > cap:
+            results.append(CheckResult(
+                severity=Severity.ERROR,
+                message=f"'{obj.name}' exports {stats['gpu_verts']:,} GPU vertices, over geometry.max_gpu_vertices ({cap:,}): "
+                        "a 16-bit index buffer (mobile) can't address them",
+                object_name=obj.name,
+                fix_hint="Fewer UV seams and hard edges (each splits a vertex), fewer triangles, or split the mesh in two",
+                check_name="shading",
+            ))
+        if not advice:
+            continue
         results.append(CheckResult(
             severity=Severity.INFO,
             message=(

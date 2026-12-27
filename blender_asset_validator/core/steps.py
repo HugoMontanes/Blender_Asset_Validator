@@ -13,10 +13,10 @@ STEPS = [
      {"check_normals", "check_manifold", "check_degenerate_faces", "check_surface", "check_modifiers"}),
     ("Topology", "Ngons, warped quads, poles and slivers. Clean Topology / Retopologize live here",
      {"check_ngons", "check_quad_planarity", "check_topology"}),
-    ("Shading & UVs", "Hard edges off UV seams, GPU vertex cost, mid-poly Weighted Normal, UV overlaps, texel density, stretch, gaps, lightmap UV",
+    ("Shading & UVs", "Hard edges off UV seams, GPU vertex cost (and the mobile limit), mid-poly Weighted Normal, UV overlaps, texel density, stretch, gaps, lightmap UV",
      {"check_shading", "check_weighted_normal", "check_uvs", "check_uv_layout", "check_lightmap_uv"}),
-    ("Budget & LODs", "Triangle budget, then generate the LODs (a rigged or morphing asset's LODs come out static), how far each strays and the screen size to switch to it",
-     {"check_polycount", "check_lod_deform", "check_lod_error"}),
+    ("Budget & LODs", "Triangle budget, then generate the LODs (a rigged or morphing asset's LODs come out static), how far each strays and the screen size to switch to it, micro-triangles",
+     {"check_polycount", "check_lod_deform", "check_lod_error", "check_micro_triangles"}),
     ("Final check & export", "Every check once more, then export",
      None),
 ]

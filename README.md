@@ -23,6 +23,7 @@ By default, each selected asset is exported to its own file, together with its L
 | **Polycount** | Triangle count over the configured budget (default: 50 000) |
 | **LOD deform** | An asset that deforms with an Armature or has shape keys, with LODs that don't (Generate LODs bakes them static): in the engine they stay in the shape they were baked in |
 | **LOD error** | How far each LOD (generated or a hand-made `<asset>_LOD1`) strays from its asset, both ways, on what exports (99 % of the surface within, in % of its size and in mm), and the screen size from which it's under a pixel off: Unreal's, `100 / (% x lod.screen_height)`. A warning past `lod.max_deviation`, and when a LOD strays more than the next one |
+| **Micro-triangles** | Triangles under `geometry.min_triangle_px` (4 px², one 2x2 block: the GPU shades whole blocks) at the smallest screen size each mesh is shown at: where the next LOD takes over (as LOD error suggests), else `lod.min_screen_size` for the last LOD or an asset without LODs. A warning past `geometry.max_micro_triangles` (10 %) of a mesh's triangles; Select marks them |
 | **Ngons** | Faces with more than 4 vertices |
 | **UVs** | Missing UV maps, a UV0 with every UV on one point (never unwrapped), overlapping UV0 islands. A face stacked exactly on another face of a different loose piece (foliage cards) or of its own UV island (a mirror welded at the centre) shares its texels on purpose and doesn't count; faces of one piece stacked across islands (UV > Reset) still do. The UV layout INFO line counts the stacked faces |
 | **UV layout** | UV0 islands off the object's own texel density (±`texel_tolerance`: textures that don't match inside one asset; an object evenly off the profile's target, px/m at `uv.texture_size`, is said in the INFO line), islands that stretch (area or angles), islands closer than `min_island_gap_px` to another (colours bleed in the mipmaps; measured on the texture's pixel grid), islands outside 0–1 (tiling materials and UDIM tiles allowed; tiling islands are not judged on density or stretch), islands on a trim sheet (`uv.trim_sheets`) that cross a strip edge or sit in no strip. Also reports each object's median texel density |
@@ -31,7 +32,7 @@ By default, each selected asset is exported to its own file, together with its L
 | **Topology** | Edge-flow rules: poles with 6+ edges, 3/5-edge poles on smoothly curved areas (hard corners are fine), sliver triangles, warped quads |
 | **Normals / manifold** | Faces facing against most of their part, closed parts facing inward (by signed volume), loose geometry, edges shared by 3+ faces |
 | **Surface** | On the mesh that exports, in world metres: faces lying on another facing the same way (they z-fight; a two-sided copy facing away doesn't count), faces passing through their own piece (loose pieces through each other are kitbash), pieces under `geometry.min_piece_size` (1 mm) across, whose **Fix** deletes them, and T-junctions, as INFO: a vertex resting on an open edge that isn't its own, where its surface carries on from that edge's face. Distances within `geometry.weld_distance` (0.1 mm). Select and Fix only without modifiers |
-| **Shading** | Hard edges off UV seams, GPU vertex cost |
+| **Shading** | Hard edges off UV seams, GPU vertex cost; an error past `geometry.max_gpu_vertices` (65,535 in the `mobile` preset: 16-bit index buffers) |
 | **Mid-poly** | Assets without a Weighted Normal modifier, only when `hard_surface.require_weighted_normal` is set. **Fix** adds one |
 | **Collisions** | Collision meshes named after a mesh that doesn't exist (they'd be left out), and closed ones more than 1 % concave against their convex hull (Unreal collides with the hull) |
 | **Sockets** | Socket empties in the validation set with no asset parent (no export includes them). With `export.use_selection`, an orphan socket that isn't selected is outside the set and isn't reported |
@@ -168,6 +169,9 @@ Rules are driven by `config/default.json`, with the Engine's `config/engines/<en
     "check_degenerate_faces": true,
     "check_surface": true,
     "weld_distance": 0.0001,
+    "min_triangle_px": 4.0,
+    "max_micro_triangles": 0.1,
+    "max_gpu_vertices": 0,
     "min_piece_size": 0.001,
     "degenerate_face_area_epsilon": 1e-10,
     "min_size": 0.01,
@@ -213,6 +217,7 @@ Rules are driven by `config/default.json`, with the Engine's `config/engines/<en
     "clean_topology": false,
     "max_deviation": 1.0,
     "screen_height": 1080,
+    "min_screen_size": 0.1,
     "levels": [{"suffix": "_LOD1", "ratio": 0.5}, {"suffix": "_LOD2", "ratio": 0.25}, {"suffix": "_LOD3", "ratio": 0.1}]
   },
   "export": {

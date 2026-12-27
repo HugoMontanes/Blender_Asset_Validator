@@ -3,6 +3,7 @@
   "geometry": {
     "max_triangles": 5000,
     "allow_ngons": false,
+    "max_gpu_vertices": 65535,
     "check_uvs": true
   },
   "uv": {

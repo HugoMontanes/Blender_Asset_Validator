@@ -215,8 +215,13 @@ def _shape(mesh: bpy.types.Mesh, matrix, every: bool = False):
     tris = read_array(mesh.loop_triangles, "vertices", 3, np.int32)
     tree = BVHTree.FromPolygons(co.tolist(), tris.tolist())
     co = co[np.isfinite(co).all(axis=1)]  # a NaN vertex or transform has no distance to measure
-    diagonal = float(np.linalg.norm(np.ptp(co, axis=0))) if len(co) else 0.0
-    return co if every else co[::-(-len(co) // _MAX_SAMPLES) or 1], tree, diagonal or 1.0
+    return co if every else co[::-(-len(co) // _MAX_SAMPLES) or 1], tree, world_diagonal(co)
+
+
+def world_diagonal(co: np.ndarray) -> float:
+    """The box diagonal of world vertices, NaN ones left out; 1 when there's none, so it can divide."""
+    co = co[np.isfinite(co).all(axis=1)]
+    return (float(np.linalg.norm(np.ptp(co, axis=0))) if len(co) else 0.0) or 1.0
 
 
 def _stray(base, lod) -> float:
@@ -240,6 +245,28 @@ def lod_strays(obj: bpy.types.Object, lods: list) -> tuple:
     exports. Strays of 0 when obj has no faces."""
     base = _exported_shape(obj)
     return [_stray(base, _exported_shape(lod)) if base else 0.0 for lod in lods], base[2] if base else 0.0
+
+
+def screen_size(stray: float, height: int) -> float:
+    """Unreal's screen size (the bounding sphere's diameter over the screen height) from which a LOD that strays
+    `stray` % of its asset's diagonal is under a pixel off: 100 / (% x height). Past 1 (inf at 0): at any size."""
+    return 100 / (stray * height) if stray else math.inf
+
+
+def shown_down_to(strays: list, config: dict) -> list:
+    """For the asset and each LOD, from the LODs' strays: (the smallest screen size it's shown at, the index in
+    [asset, *lods] of the LOD taking over there, or None at lod.min_screen_size), or None if it's never shown.
+    A LOD takes over where it's under a pixel off (between min_screen_size and 1; one past lod.max_deviation never
+    does), and the first of the later ones to do so wins: a LOD2 straying less than LOD1 leaves LOD1 unseen."""
+    cfg = config.get("lod", {})
+    limit, height, floor = cfg.get("max_deviation", 1.0), cfg.get("screen_height", 1080), cfg.get("min_screen_size", 0.1)
+    takes_over = [(max(floor, min(1.0, screen_size(s, height))), i) for i, s in enumerate(strays, 1) if s <= limit]
+    shown, start = [], math.inf
+    for k in range(len(strays) + 1):
+        size, by = max([t for t in takes_over if t[1] > k], default=(floor, None))
+        shown.append((size, by) if size < start else None)
+        start = min(start, size)
+    return shown
 
 
 def lod_face_strays(lod: bpy.types.Object, source: bpy.types.Object) -> np.ndarray:

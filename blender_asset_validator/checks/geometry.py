@@ -6,12 +6,12 @@ from typing import List
 import bpy
 import numpy as np
 
-from ..core.mesh_utils import evaluated_triangle_count, invalid_mesh, modifiers_off, read_array, select_in_edit_mode
+from ..core.mesh_utils import evaluated_triangle_count, invalid_mesh, modifiers_off, read_array, select_in_edit_mode, to_world
 from ..core.registry import register_check
 from ..core.result import CheckResult, Severity
 from ..operations.cleanup import fix_degenerate_faces as _fix_degenerate_faces
 from ..operations.decimate import fix_polycount as _fix_polycount
-from ..operations.lod import lod_strays, lods_of
+from ..operations.lod import lod_strays, lods_of, screen_size, shown_down_to, world_diagonal
 
 
 @register_check
@@ -67,8 +67,7 @@ def check_lod_error(objects: List[bpy.types.Object], config: dict) -> List[Check
         lods = lods_of(obj)
         if not lods:
             continue
-        broken = [lod.name for lod in lods if lod.type == "MESH" and invalid_mesh(lod.data)]  # the engine skips those
-        lods = [lod for lod in lods if lod.name not in broken]
+        lods, broken = _measurable(lods)
         strays, size = lod_strays(obj, lods)
         summary = "; ".join([f"{lod.name} {s:.1f} % ({s * size * 10:.1f} mm), "
                              + (_screen_size(s, height) if s <= limit else "past lod.max_deviation, no screen size")
@@ -108,9 +107,85 @@ def check_lod_error(objects: List[bpy.types.Object], config: dict) -> List[Check
     return results
 
 
+@register_check(roles=("asset",))
+def check_micro_triangles(objects: List[bpy.types.Object], config: dict) -> List[CheckResult]:
+    """Triangles under a 2x2-pixel shading block at the smallest screen size each mesh (the asset, each LOD) is
+    shown at (operations.lod.shown_down_to). One metre covers s x screen_height / the asset's diagonal pixels there
+    (screen size is of the asset's sphere); a triangle is taken facing the camera, the most it can cover."""
+    results = []
+    cfg, lod = config.get("geometry", {}), config.get("lod", {})
+    px, most = cfg.get("min_triangle_px", 4.0), cfg.get("max_micro_triangles", 0.1)
+    height, floor = lod.get("screen_height", 1080), lod.get("min_screen_size", 0.1)
+    exported = lod.get("export_target", "none") != "none"  # else the engine gets the asset alone, at every size
+    for obj in objects:
+        lods = _measurable(lods_of(obj))[0] if exported else []
+        meshes = [obj, *lods]
+        areas = [_triangle_areas(m) for m in meshes]
+        diagonal = areas[0][2]
+
+        def micro(area, s):
+            return area * (s * height / diagonal) ** 2 < px
+
+        def too_many(m):
+            return len(m) and m.mean() > most
+
+        # Nothing is shown smaller than lod.min_screen_size and micro only grows as it shrinks: most assets end here,
+        # without measuring the LODs' strays
+        if not any(too_many(micro(area, floor)) for area, _, _ in areas):
+            continue
+        for number, shown in enumerate(shown_down_to(lod_strays(obj, lods)[0] if lods else [], config)):
+            if shown is None:
+                continue  # a later LOD takes over first: never on screen
+            (s, by), mesh, (area, tri_face, _) = shown, meshes[number], areas[number]
+            small = micro(area, s)
+            if not too_many(small):
+                continue
+            last = number == len(meshes) - 1
+            if by is not None:
+                where = f"where '{meshes[by].name}' takes over"
+            elif not last:
+                where = "lod.min_screen_size: the LODs after it are past lod.max_deviation, no size to switch at"
+            elif lods:
+                where = "lod.min_screen_size, the smallest it's shown"
+            else:
+                where = "lod.min_screen_size; " + ("it has no LODs" if exported else "LODs aren't exported, lod.export_target is none")
+            results.append(CheckResult(
+                severity=Severity.WARNING,
+                message=f"'{mesh.name}' at screen size {s:.2f} ({where}): {small.sum():,} of its {len(small):,} triangles "
+                        f"({small.mean() * 100:.0f} %) cover under {px:g} px², and the GPU shades each as a whole 2x2-pixel block",
+                object_name=mesh.name,
+                fix_hint=("Generate LODs" if exported else "Set lod.export_target (the Engine), or let the engine make its own LODs")
+                         if not lods else
+                         "One more LOD with a lower ratio, or raise lod.min_screen_size if the engine culls it sooner" if last else
+                         "A closer next LOD (it can then take over sooner), or one more LOD in between",
+                check_name="micro_triangles",
+                select=partial(select_in_edit_mode, mesh, "FACE", np.unique(tri_face[small]).tolist()) if not mesh.modifiers else None,
+            ))
+    return results
+
+
+def _measurable(lods) -> tuple:
+    """(the LODs whose mesh can be read, the names of those that can't): the engine skips invalid meshes."""
+    broken = [lod.name for lod in lods if lod.type == "MESH" and invalid_mesh(lod.data)]
+    return [lod for lod in lods if lod.name not in broken], broken
+
+
+def _triangle_areas(obj) -> tuple:
+    """(world area of each triangle, its face, the world diagonal) of the mesh obj exports."""
+    evaluated = obj.evaluated_get(bpy.context.evaluated_depsgraph_get())
+    mesh = evaluated.to_mesh()
+    try:
+        mesh.calc_loop_triangles()
+        co = to_world(read_array(mesh.vertices, "co", 3, np.float64), obj.matrix_world)
+        corners = co[read_array(mesh.loop_triangles, "vertices", 3, np.int64)]
+        area = np.linalg.norm(np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0]), axis=1) / 2
+        return area, read_array(mesh.loop_triangles, "polygon_index", dtype=np.int64), world_diagonal(co)
+    finally:
+        evaluated.to_mesh_clear()
+
+
 def _screen_size(stray: float, height: int) -> str:
-    """Where a LOD that strays `stray` % is under a pixel off: past 1, even filling the screen."""
-    s = 100 / (stray * height) if stray else float("inf")
+    s = screen_size(stray, height)
     return f"from screen size {s:.2f}" if s < 1 else "at any screen size"
 
 
