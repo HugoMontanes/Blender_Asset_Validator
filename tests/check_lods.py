@@ -77,7 +77,7 @@ try:
         dev = max(abs(v.co.length - 1.0) for v in o.data.vertices)
         check(f"sphere {o.name}: shape kept", dev < 0.02, f"max radial dev {dev:.4f}")
         check(f"sphere {o.name}: UV seam kept", uv_borders(o) > 0, f"{uv_borders(o)} uv-border edges")
-        check(f"sphere {o.name}: all triangles", all(len(p.vertices) == 3 for p in o.data.polygons))
+        check(f"sphere {o.name}: triangles or flat quads (lod.quads), no ngons", all(len(p.vertices) <= 4 for p in o.data.polygons))
         check(f"sphere {o.name}: custom normals", o.data.has_custom_normals)
         check(f"sphere {o.name}: no protect group", lod_ops._PROTECT_GROUP not in o.vertex_groups)
         check(f"sphere {o.name}: in LODs collection", [c.name for c in o.users_collection] == ["LODs"])

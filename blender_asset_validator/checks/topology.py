@@ -8,6 +8,7 @@ import bpy
 from ..core.mesh_utils import select_in_edit_mode
 from ..core.registry import register_check
 from ..core.result import CheckResult, Severity
+from ..core.roles import LOD_MARKER
 from ..operations.cleanup import triangulate_warped, warped_quads
 
 _QUAD_DOMINANT = 0.5  # below this share of quads, poles are meaningless (every triangulated vert is one)
@@ -32,6 +33,8 @@ def check_topology(objects: List[bpy.types.Object], config: dict) -> List[CheckR
         bm.from_mesh(obj.data)
         stats = topology_stats(bm, max_valence, curve_angle, min_quality, hard_angle)
         bm.free()
+        if obj.get(LOD_MARKER):  # a generated LOD's poles come from the collapse: Retopologize would undo the LOD
+            stats["high_poles"] = stats["curved_poles"] = 0
 
         problems = []
         if stats["high_poles"]:

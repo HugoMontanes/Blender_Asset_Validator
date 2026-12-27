@@ -33,8 +33,8 @@ def generate_lods(objects: List[bpy.types.Object], config: dict) -> List[str]:
 
     Each level is built from the previous one (progressive, less popping):
     planar dissolve -> feature-weighted collapse to the target triangle count
-    (ratio of the source's evaluated tris) -> triangulate, or Clean Topology if
-    `lod.clean_topology` -> normals transferred from the source.
+    (ratio of the source's evaluated tris) -> triangulate, then rejoined into flat quads on a quad-modelled
+    source (`lod.quads`), or Clean Topology if `lod.clean_topology` -> normals transferred from the source.
     Returns one log line per created copy.
     """
     # The decimation's scratch objects live in a scene of their own: in the artist's, every evaluation
@@ -58,6 +58,7 @@ def _generate_lods(objects: List[bpy.types.Object], config: dict, work: bpy.type
     settings = topology_settings(config)
     clean = settings if cfg.get("clean_topology", False) else None
     max_deviation = cfg.get("max_deviation", 1.0)
+    quads = cfg.get("quads", "auto")
 
     sources = [obj for obj in objects if not is_lod(obj)]  # don't generate LODs of LODs
     hand_made = {obj: [o.name for o in lods_of(obj) if not o.get(_MARKER)] for obj in sources}
@@ -79,7 +80,7 @@ def _generate_lods(objects: List[bpy.types.Object], config: dict, work: bpy.type
     made, done = [], 0
     try:
         for obj, base in bases:
-            created.extend(_lods_of_one(obj, base, levels, settings, clean, max_deviation, work, made))
+            created.extend(_lods_of_one(obj, base, levels, settings, clean, quads, max_deviation, work, made))
             done += 1
     finally:
         for _, base in bases[done:]:  # after an error: the bases not used up, or they stay as orphan meshes
@@ -90,7 +91,7 @@ def _generate_lods(objects: List[bpy.types.Object], config: dict, work: bpy.type
     return created
 
 
-def _lods_of_one(obj, base, levels, settings, clean, max_deviation, work, made) -> List[str]:
+def _lods_of_one(obj, base, levels, settings, clean, quads, max_deviation, work, made) -> List[str]:
     """obj's LOD objects from `base` (its evaluated mesh, removed here), appended to `made` as (obj, level, LOD)
     for the caller to link; one log line each."""
     created = []
@@ -106,11 +107,14 @@ def _lods_of_one(obj, base, levels, settings, clean, max_deviation, work, made) 
     smooth = any(p.use_smooth for p in base.polygons)
     surface = Surface(base) if clean else None
     base_shape = _shape(base, obj.matrix_world)
+    # "auto": only a quad-modelled source (90 %+ quads) gets quad LODs; a triangulated one stays triangles
+    join = clean is None and (quads == "always" or quads == "auto" and _quad_share(base) >= 0.9)
 
     for level_idx, level in enumerate(levels, start=1):
         suffix = level.get("suffix", f"_LOD{level_idx}")
         target = max(4, round(source_tris * level.get("ratio", 0.5)))
-        mesh = _reduce(mesh, target, obj if smooth else None, surface, clean, settings["flat"], work)
+        mesh = _reduce(mesh, target, obj if smooth else None, surface, clean, settings if join else None,
+                       settings["flat"], work)
 
         # ponytail: modifiers are baked in, so rigged meshes get a static LOD;
         # rebuild from obj.data and re-add the Armature modifier if skinned assets need LODs
@@ -128,7 +132,8 @@ def _lods_of_one(obj, base, levels, settings, clean, max_deviation, work, made) 
             lod_obj.vertex_groups.remove(group)
         made.append((obj, level_idx, lod_obj))  # obj.copy() isn't in any collection yet
 
-        line = f"Generated '{lod_obj.name}' from '{obj.name}' ({source_tris:,} -> {_tri_count(mesh):,} tris, target {target:,})"
+        line = f"Generated '{lod_obj.name}' from '{obj.name}' ({source_tris:,} -> {_tri_count(mesh):,} tris, target {target:,}"
+        line += f", {_quad_share(mesh):.0%} quads)" if join else ")"
         stray = _stray(base_shape, _shape(mesh, obj.matrix_world)) if base_shape else 0.0
         if stray > max_deviation:
             lod_obj[STRAY] = round(stray, 2)
@@ -139,7 +144,12 @@ def _lods_of_one(obj, base, levels, settings, clean, max_deviation, work, made) 
     return created
 
 
-def _reduce(mesh: bpy.types.Mesh, target_tris: int, normals_source, surface, clean, flat_angle: float,
+def _quad_share(mesh: bpy.types.Mesh) -> float:
+    sizes = read_array(mesh.polygons, "loop_total", 1, np.int32)
+    return float(np.mean(sizes == 4)) if len(sizes) else 0.0
+
+
+def _reduce(mesh: bpy.types.Mesh, target_tris: int, normals_source, surface, clean, join, flat_angle: float,
             work: bpy.types.Scene) -> bpy.types.Mesh:
     """New mesh: `mesh` reduced to ~target_tris without breaking its borders, seams or UV/material borders."""
     tmp = bpy.data.objects.new("_AssetValidator_LOD_tmp", mesh.copy())
@@ -184,6 +194,20 @@ def _reduce(mesh: bpy.types.Mesh, target_tris: int, normals_source, surface, cle
             bm = bmesh.new()
             bm.from_mesh(tmp.data)
             clean_bmesh(bm, surface, clean)  # relaxes onto the full-res source, not the previous LOD
+            bm.to_mesh(tmp.data)
+            bm.free()
+        elif join is not None:
+            # Rejoined after the triangulate: no ngons left from the planar dissolve, and no vertex moves. The
+            # stray rises only by the quads' other diagonal and the next level collapsing from quads (Suzanne
+            # +25 %). Warp-limited, as check_quad_planarity: at 40° Suzanne's LOD1 got 315 bent quads.
+            # No sharp test: sharp edges are gone by now, and a hard edge is past the warp limit anyway.
+            # cmp_uvs for 4.2: 5.2 never joins across a UV split, with or without it. cmp_vcols: a quad has
+            # one corner per vertex, so a join drops one side of a hard colour split (a material mask)
+            bm = bmesh.new()
+            bm.from_mesh(tmp.data)
+            bmesh.ops.join_triangles(bm, faces=bm.faces, cmp_seam=True, cmp_uvs=True, cmp_vcols=True,
+                                     cmp_materials=True,
+                                     angle_face_threshold=join["warp"], angle_shape_threshold=join["quad"])
             bm.to_mesh(tmp.data)
             bm.free()
 

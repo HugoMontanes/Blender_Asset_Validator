@@ -34,6 +34,7 @@ def topology_settings(config: dict) -> dict:
         "flat": math.radians(cfg.get("flat_angle", 1.0)),
         "feature": math.radians(cfg.get("feature_angle", 30.0)),
         "quad": math.radians(cfg.get("quad_angle", 40.0)),
+        "warp": math.radians(cfg.get("max_quad_warp", 10.0)),
         "iterations": cfg.get("relax_iterations", 5),
         "factor": cfg.get("relax_factor", 0.5),
     }

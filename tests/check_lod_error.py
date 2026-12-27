@@ -24,6 +24,7 @@ try:
     scene = bpy.context.scene
     scene.asset_validator_engine = "unreal"
     cfg = engine.load_config()
+    cfg["lod"]["quads"] = "never"  # the screen-size maths below was measured on triangle LODs
 
     def grid(name, bump=0.0, n=20):
         """A 2 x 2 m grid of n x n quads; the middle 5 x 5 vertices raised by `bump`."""
