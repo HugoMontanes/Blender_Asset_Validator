@@ -17,7 +17,8 @@ _STEP_TOOLS = {
     0: [[("asset_validator.generate_collision", "MESH_ICOSPHERE", "shape"), ("asset_validator.decompose_collision", "MOD_EXPLODE")],
         [("asset_validator.set_pivot", "PIVOT_BOUNDBOX", "where")]],
     1: [[("asset_validator.mesh_analysis", "VIEWZOOM", "analysis")]],
-    2: [[("asset_validator.clean_topology", "MOD_REMESH"), ("asset_validator.retopologize", "MESH_GRID")]],
+    2: [[("asset_validator.clean_topology", "MOD_REMESH"), ("asset_validator.retopologize", "MESH_GRID")],
+        [("asset_validator.set_flow", "CURVE_BEZCURVE")]],
     3: [[("asset_validator.hard_surface_prep", "MOD_BEVEL")],
         [("asset_validator.auto_unwrap", "UV"), ("asset_validator.set_texel_density", "TEXTURE")],
         [("asset_validator.map_to_trim", "UV_FACESEL")],
@@ -67,6 +68,7 @@ def _draw_all_at_once(layout):
     topo_row = layout.row(align=True)
     topo_row.operator("asset_validator.clean_topology", icon="MOD_REMESH")
     topo_row.operator("asset_validator.retopologize", icon="MESH_GRID")
+    layout.operator("asset_validator.set_flow", icon="CURVE_BEZCURVE")
     layout.operator("asset_validator.hard_surface_prep", icon="MOD_BEVEL")
     uv_row = layout.row(align=True)
     uv_row.operator("asset_validator.auto_unwrap", icon="UV")

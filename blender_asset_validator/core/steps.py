@@ -11,7 +11,7 @@ STEPS = [
      {"check_transforms", "check_pivot", "check_size", "check_modular", "check_naming", "check_collisions", "check_sockets", "check_bake_pairs", "check_materials"}),
     ("Mesh integrity", "Flipped normals, loose and non-manifold geometry, zero-area faces, overlapping and self-intersecting faces, T-junctions, tiny pieces, and what unapplied modifiers export",
      {"check_normals", "check_manifold", "check_degenerate_faces", "check_surface", "check_modifiers"}),
-    ("Topology", "Ngons, warped quads, poles and slivers. Clean Topology / Retopologize live here",
+    ("Topology", "Ngons, warped quads, poles and slivers. Clean Topology / Retopologize / Set Flow live here",
      {"check_ngons", "check_quad_planarity", "check_topology"}),
     ("Shading & UVs", "Hard edges off UV seams, GPU vertex cost (and the mobile limit), mid-poly Weighted Normal, UV overlaps, texel density, stretch, gaps, lightmap UV",
      {"check_shading", "check_weighted_normal", "check_uvs", "check_uv_layout", "check_lightmap_uv"}),

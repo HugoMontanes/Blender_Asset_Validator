@@ -1,10 +1,11 @@
+import bmesh
 import bpy
 
 from . import ObjectModeOnly, Steps
 from ..core.engine import load_config
 from ..core.mesh_utils import repair_invalid
 from ..core.state import clear_results
-from ..operations.topology import clean_topology, retopologize_steps
+from ..operations.topology import clean_topology, retopologize_steps, set_flow
 from ..ui.redraw import redraw_view3d
 
 
@@ -111,3 +112,48 @@ class ASSET_VALIDATOR_OT_retopologize(ObjectModeOnly, Steps, bpy.types.Operator)
             self.report({"INFO"}, self._notes[0] if len(self._notes) == 1
                         else f"Created {len(self._created)} retopologized object(s) — {'; '.join(self._notes)}")
         return {"FINISHED"} if self._created else {"CANCELLED"}
+
+
+class ASSET_VALIDATOR_OT_set_flow(bpy.types.Operator):
+    bl_idname = "asset_validator.set_flow"
+    bl_label = "Set Flow"
+    bl_description = (
+        "Edit Mode: move the selected edge loops onto the curve the surface around them follows "
+        "(a loop left flat or sunken by a bevel, a cut or a collapse). Skips poles, borders, crossing loops "
+        "and edges marked sharp"
+    )
+    bl_options = {"REGISTER", "UNDO"}
+
+    tension: bpy.props.FloatProperty(
+        name="Tension", description="How far off the straight line the loop bulges: 1 follows a circle through the neighbours, 0 the straight line",
+        default=1.0, min=0.0, max=2.0,
+    )
+    iterations: bpy.props.IntProperty(
+        name="Iterations", description="Repeat, for neighbouring loops selected together", default=1, min=1, max=50,
+    )
+
+    @classmethod
+    def poll(cls, context):
+        if context.mode == "EDIT_MESH":
+            return True
+        cls.poll_message_set("Select edge loops in Edit Mode first")
+        return False
+
+    def execute(self, context):
+        totals = {}
+        for obj in [o for o in context.objects_in_mode_unique_data if o.type == "MESH"]:
+            bm = bmesh.from_edit_mesh(obj.data)
+            if not any(e.select for e in bm.edges):
+                continue
+            for key, n in set_flow(bm, self.tension, self.iterations).items():
+                totals[key] = totals.get(key, 0) + n
+            bmesh.update_edit_mesh(obj.data)
+        if not totals:
+            self.report({"ERROR"}, "Select one or more edge loops first")
+            return {"CANCELLED"}
+        moved = totals.pop("moved")
+        skipped = ", ".join(f"{n} {why}" for why, n in sorted(totals.items()))
+        clear_results()
+        redraw_view3d(context)
+        self.report({"INFO"}, f"Set Flow: moved {moved} vertices" + (f", skipped {skipped}" if skipped else ""))
+        return {"FINISHED"}

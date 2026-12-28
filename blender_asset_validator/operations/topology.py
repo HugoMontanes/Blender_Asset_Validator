@@ -698,3 +698,91 @@ def transfer_normals(mesh: bpy.types.Mesh, source: bpy.types.Object, scene: bpy.
     finally:
         bpy.data.meshes.remove(baked)
     mesh.normals_split_custom_set(normals.tolist())  # a list: 6x faster than the numpy array at 1M tris
+
+
+def set_flow(bm: bmesh.types.BMesh, tension: float = 1.0, iterations: int = 1) -> dict:
+    """In place: each vertex of the selected edges moves onto the curve its neighbours across the loop follow.
+    The curve is a cubic Bezier from a to b (v's ring neighbours) whose end tangents come from the circles
+    through (a', a, b) and (a, b, b'), with circular-arc handles: a hunk of a circle comes back exactly (the
+    4-point rule fell 1.2 % short on a 32-segment sphere). v keeps its spot along the chord a-b.
+    Returns {"moved": n, <skip reason>: n, ...}."""
+    counts = {"moved": 0}
+    plan = []
+    for v in {v for e in bm.edges if e.select for v in e.verts}:
+        reason, ring = _flow_ring(v)
+        if reason:
+            counts[reason] = counts.get(reason, 0) + 1
+        else:
+            plan.append((v, ring))
+    for _ in range(iterations):  # all from the old positions, then moved together
+        moved = [(v, co) for v, ring in plan if (co := _flow_point(*(p.co for p in ring), v.co, tension)) is not None]
+        for v, co in moved:
+            v.co = co
+        counts["moved"] = len(moved)
+    return counts
+
+
+def _opposite(v, edge):
+    """The edge across v from `edge` (sharing no face with it), or None at a pole or a border."""
+    if v.is_boundary or len(v.link_edges) != 4:
+        return None
+    faces = set(edge.link_faces)
+    across = [e for e in v.link_edges if e is not edge and not faces & set(e.link_faces)]
+    return across[0] if len(across) == 1 else None
+
+
+def _flow_ring(v):
+    """(skip reason, None) or (None, (a', a, b, b')): v's neighbours across its selected loop."""
+    if v.is_boundary or len(v.link_edges) != 4:
+        return "at a pole or border", None
+    # Marked sharp only (Hard Surface Prep marks them by angle): a sunk loop is a fold too, past 30° on a sphere
+    if any(e.select and not e.smooth for e in v.link_edges):
+        return "on a hard edge", None
+    pairs = {frozenset((e, _opposite(v, e))) for e in v.link_edges}
+    cross = [pair for pair in pairs if None not in pair and not any(e.select for e in pair)]
+    if not cross:  # v has a selected edge, so at most one pair is free of them
+        return "where loops cross", None
+    ring = []
+    for e in cross[0]:
+        a = e.other_vert(v)
+        beyond = _opposite(a, e)
+        if beyond is None:
+            return "where the ring across is too short", None
+        ring.append((beyond.other_vert(a), a))
+    (a2, a), (b2, b) = ring
+    if a2 is b:  # a 3-vertex ring (a triangular prism): no curve, v went onto the chord and its faces flattened
+        return "where the ring across is too short", None
+    return None, (a2, a, b, b2)
+
+
+def _circle_tangent(p: Vector, q: Vector, r: Vector) -> Vector:
+    """Unit tangent at q, toward r, of the circle through p, q, r; the chord p-r when they're in a line."""
+    u, w = p - q, r - q
+    n = u.cross(w)
+    if n.length <= 1e-9 * u.length * w.length:
+        t = r - p
+    else:
+        centre = q + (n.cross(u) * w.length_squared + w.cross(n) * u.length_squared) / (2 * n.length_squared)
+        t = n.cross(q - centre)
+        if t.dot(r - p) < 0:
+            t = -t
+    return t.normalized()
+
+
+def _flow_point(a2: Vector, a: Vector, b: Vector, b2: Vector, v: Vector, tension: float):
+    """v's place on the Bezier from a to b, or None when the points are degenerate (stacked)."""
+    chord = (b - a).length
+    if min(chord, (a - a2).length, (b2 - b).length) < 1e-9:
+        return None
+    ta, tb = _circle_tangent(a2, a, b), _circle_tangent(a, b, b2)
+    phi = ta.angle(tb, 0.0)
+    # the handle length a circular arc of angle phi needs; a straight span (phi 0) has chord / 3
+    h = chord / 3 if phi < 1e-6 else 4 / 3 * math.tan(phi / 4) * chord / (2 * math.sin(phi / 2))
+    # along the chord, so the sag v sits off the curve by doesn't pull it toward the middle (3 % of the step)
+    t = min(1.0, max(0.0, (v - a).dot(b - a) / chord ** 2))
+    p1, p2 = a + ta * h, b - tb * h
+    curve = a * (1 - t) ** 3 + p1 * (3 * (1 - t) ** 2 * t) + p2 * (3 * (1 - t) * t ** 2) + b * t ** 3
+    # Tension scales the bulge off the chord, not the handles: shorter handles moved the curve's t along the
+    # chord too, and a vertex at 0.3 slid to 0.216 at tension 0
+    straight = a + (b - a) * t
+    return straight + (curve - straight) * tension
