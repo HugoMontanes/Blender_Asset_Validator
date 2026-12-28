@@ -380,8 +380,35 @@ def _pack(obj: bpy.types.Object, config: dict, scale: bool) -> None:
     margin = cfg.get("min_island_gap_px", 8) / cfg.get("texture_size", 2048)
     # ADD: exact with scale=False. With scale=True the margin shrinks with the layout (dense layouts get
     # less than asked, and check_uv_layout says so); FRACTION would be exact but spun for 20+ s on a cube
+    if scale:
+        _even_density(obj)
     with _editing(obj):
         bpy.ops.uv.pack_islands(scale=scale, rotate=True, shape_method="CONCAVE", margin_method="ADD", margin=margin)
+
+
+def _even_density(obj: bpy.types.Object) -> None:
+    """Every island of UV0 scaled up to the densest island's texel density, so a pack that scales can't push
+    islands the unwrap left tiny under float32. Not uv.average_islands_scale: it merges islands touching at a corner."""
+    mesh, layer = obj.data, obj.data.uv_layers[0]
+    stats = uv_stats(obj, layer)
+    density = texel_density(stats, 1)
+    usable = np.isfinite(density) & (density > 0)  # collapsed islands, and ones with no 3D area, stay as they are
+    if not usable.any():
+        return
+    factor = np.ones(len(density))
+    factor[usable] = density[usable].max() / density[usable]  # up, never down: scaling up loses no float32 precision
+    _scale_islands(mesh, layer, stats["island"], factor)
+
+
+def _scale_islands(mesh: bpy.types.Mesh, layer, island: np.ndarray, factor: np.ndarray) -> None:
+    """Every island scaled by its `factor` about its own centre, and moved there to (0.5, 0.5): float32 UVs
+    near 500 blur a shrunk island's area, and Pack Islands (closest UDIM) packs into the tile they sit on."""
+    lo, hi = island_bounds(mesh, layer, island)
+    corner_island = np.repeat(island, read_array(mesh.polygons, "loop_total", dtype=np.int64))
+    uv = read_array(layer.data, "uv", 2, np.float64)
+    uv = 0.5 + (uv - ((lo + hi) / 2)[corner_island]) * factor[corner_island, None]
+    layer.data.foreach_set("uv", uv.astype(np.float32).ravel())
+    mesh.update()
 
 
 def set_texel_density(obj: bpy.types.Object, density: float, config: dict) -> str:
@@ -397,15 +424,7 @@ def set_texel_density(obj: bpy.types.Object, density: float, config: dict) -> st
     with np.errstate(divide="ignore", invalid="ignore"):
         factor = density / texel_density(stats, size)
     factor[~np.isfinite(factor)] = 1.0  # collapsed islands and ones with no 3D area stay as they are
-    lo, hi = island_bounds(mesh, layer, island)
-    corner_island = np.repeat(island, read_array(mesh.polygons, "loop_total", dtype=np.int64))
-    center = ((lo + hi) / 2)[corner_island]
-    # Every island around (0.5, 0.5): float32 UVs near 500 blur a shrunk island's area, and
-    # Pack Islands (closest UDIM) packs into the tile they sit on; it moves them all anyway
-    uv = read_array(layer.data, "uv", 2, np.float64)
-    uv = 0.5 + (uv - center) * factor[corner_island, None]
-    layer.data.foreach_set("uv", uv.astype(np.float32).ravel())
-    mesh.update()
+    _scale_islands(mesh, layer, island, factor)
     _pack(obj, config, scale=False)
     lo, hi = island_bounds(mesh, mesh.uv_layers[0], island)  # Edit Mode rebuilt the layers: `layer` is stale
     if (hi > 1 + 1e-4).any() or (lo < -1e-4).any():

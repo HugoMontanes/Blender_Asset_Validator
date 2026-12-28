@@ -390,6 +390,42 @@ try:
 except Exception as e:
     crashed = repr(e)
 check("auto unwrap: with a uv_importance group", not crashed, crashed or msg)
+# The unwrap calls can leave islands at wildly different scales (on a 1.46M-face zipper, 1,268 islands with 57 % of
+# the area came out 1e8 smaller, undistorted): shrink all but one island 1000x right after the real unwrap
+scales = from_bm("AutoScales", cube)
+def shrink_islands(obj):
+    island = uvs.face_islands(obj.data, obj.data.uv_layers[0])
+    uv = np.empty(len(obj.data.loops) * 2); obj.data.uv_layers[0].data.foreach_get("uv", uv); uv = uv.reshape(-1, 2)
+    loop_island = np.repeat(island, [p.loop_total for p in obj.data.polygons])
+    for i in range(1, island.max() + 1):  # about each island's own centre: shrunk onto one spot they'd touch and merge
+        mine = loop_island == i
+        uv[mine] = uv[mine].mean(0) + (uv[mine] - uv[mine].mean(0)) * 1e-3
+    obj.data.uv_layers[0].data.foreach_set("uv", uv.ravel())
+real_unwrap = uvs._unwrap
+def shrunk_unwrap(obj, faces, conformal):
+    out = real_unwrap(obj, faces, conformal)
+    shrink_islands(obj)
+    return out
+uvs._unwrap = shrunk_unwrap
+try:
+    uvs.auto_unwrap(scales, CFG)
+finally:
+    uvs._unwrap = real_unwrap
+st = uvs.uv_stats(scales, scales.data.uv_layers[0])
+density = st["island_uv_area"] / st["island_area"]
+check("auto unwrap: islands left at scales 1000x apart come out at one texel density, all 6 kept",
+      len(density) == 6 and np.allclose(density, density[0], rtol=0.05), f"{density / density[0]}")
+# The pack rescales anyway, so only the float32 write before it sees the target: scaled up, never down
+# (5 shrunk islands outnumber the 1 normal one, so a median target would shrink that one 1000x)
+uneven = from_bm("EvenUp", cube)
+with uvs._editing(uneven):
+    bpy.ops.uv.smart_project()
+shrink_islands(uneven)
+before = uvs.uv_stats(uneven, uneven.data.uv_layers[0])["island_uv_area"]
+uvs._even_density(uneven)
+after = uvs.uv_stats(uneven, uneven.data.uv_layers[0])["island_uv_area"]
+check("even density only scales islands up", len(after) == len(before) == 6 and (after >= before * (1 - 1e-4)).all(),
+      f"{after / before}")
 straight = from_bm("AutoStraight", cube)
 select(straight)
 check("Auto Unwrap operator with Straighten runs and leaves 6 clean islands",
