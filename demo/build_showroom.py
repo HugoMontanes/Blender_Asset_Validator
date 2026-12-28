@@ -186,6 +186,7 @@ def build_hard_surface(row, config):
 
 def build_topology(row, config):
     from blender_asset_validator.operations import topology
+    from blender_asset_validator.operations.topology import set_flow
     row.add(blob("Blob", row.mat), "Before: all triangles")
     cleaned = row.add(blob("Blob_Cleaned", row.mat), "Clean Topology")
     topology.clean_topology(cleaned, config)
@@ -196,7 +197,24 @@ def build_topology(row, config):
     row.collection.objects.link(retopo)
     retopo.location = source.location  # in its source's place: the source is hidden
     source.hide_set(True)
-    return cleaned, retopo
+
+    def sunken(bm):  # a sphere with one parallel pushed in, left selected for Set Flow (as a flattening bevel leaves it)
+        bmesh.ops.create_uvsphere(bm, u_segments=24, v_segments=12, radius=0.6, calc_uvs=True)
+        ring = [v for v in bm.verts if abs(v.co.z - 0.6 * math.cos(math.radians(75))) < 1e-4]
+        for v in ring:
+            v.co.xy *= 0.8
+        for e in bm.edges:
+            e.select = all(v in ring for v in e.verts)
+        for v in ring:
+            v.select = True
+    row.add(mesh("FlowSphere", sunken, row.mat, smooth=True), "Before: sunken loop")
+    flowed = row.add(mesh("FlowSphere_Fixed", sunken, row.mat, smooth=True), "Set Flow")
+    bm = bmesh.new()
+    bm.from_mesh(flowed.data)
+    set_flow(bm)
+    bm.to_mesh(flowed.data)
+    bm.free()
+    return cleaned, retopo, flowed
 
 
 def build_lods(row, config):
@@ -336,7 +354,7 @@ def main():
     row = Row("02 Hard Surface", (0.55, 0.6, 0.7), row.below())
     prepped, unwrapped = build_hard_surface(row, config)
     row = Row("03 Topology", (0.5, 0.7, 0.5), row.below())
-    cleaned, retopo = build_topology(row, config)
+    cleaned, retopo, flowed = build_topology(row, config)
     row = Row("04 LODs", (0.75, 0.7, 0.45), row.below())
     lods = build_lods(row, config)
     row = Row("05 Bake", (0.6, 0.6, 0.62), row.below())
@@ -362,6 +380,7 @@ def main():
         None if unwrapped.data.uv_layers else "Auto Unwrap: no UVs",
         None if len(cleaned.data.polygons) < 1280 else "Clean Topology: nothing merged",
         None if sum(len(p.vertices) == 4 for p in retopo.data.polygons) > len(retopo.data.polygons) / 2 else "Retopologize: not quads",
+        None if max(abs(v.co.length - 0.6) for v in flowed.data.vertices) < 0.006 else "Set Flow: the loop is still sunken",
         None if len(lods) == 3 else f"LODs: {len(lods)}",
         None if "_N.png" in bake_note else f"Bake: {bake_note}",
     ]

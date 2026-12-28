@@ -33,3 +33,4 @@ demo/bakes/
 
 # Downloaded by tools/fetch_wheels.py
 blender_asset_validator/wheels/
+demo/video/
