@@ -9,7 +9,8 @@ type = "add-on"
 
 blender_version_min = "4.2.0"
 
-license = ["SPDX:MIT"]
+license = ["SPDX:GPL-3.0-or-later"]
+copyright = ["2026 Hugo Montañés García"]
 tags = ["Game Engine", "Mesh", "Pipeline"]
 
 # CoACD (MIT), for Decompose. Not committed: python tools/fetch_wheels.py downloads them

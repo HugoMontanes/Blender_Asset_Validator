@@ -2,7 +2,9 @@
 
 A Blender addon that validates 3D assets against configurable pipeline standards and exports them the way the target engine (Unreal, Unity, Godot) expects. Built as a Tech Artist pipeline tool for enforcing quality gates inside Blender.
 
-![Blender](https://img.shields.io/badge/Blender-4.2%2B-orange?logo=blender) ![Python](https://img.shields.io/badge/Python-3.10%2B-blue?logo=python) ![License](https://img.shields.io/badge/license-MIT-green)
+New to it? The [user guide](docs/USER_GUIDE.md) walks an artist through the panel step by step, with what to do about each warning. This README is the full reference.
+
+![Blender](https://img.shields.io/badge/Blender-4.2%2B-orange?logo=blender) ![Python](https://img.shields.io/badge/Python-3.10%2B-blue?logo=python) ![License](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)
 
 ---
 
@@ -385,4 +387,4 @@ One collection per row: **01 Checks** has an object made to trip each check (n-g
 
 ## License
 
-MIT
+GPL-3.0-or-later (see [LICENSE](LICENSE)), as extensions.blender.org requires of add-ons. The bundled CoACD wheels are MIT, and Instant Meshes (BSD-3, not bundled) runs as a separate program: see [THIRD_PARTY_NOTICES.md](blender_asset_validator/THIRD_PARTY_NOTICES.md).
