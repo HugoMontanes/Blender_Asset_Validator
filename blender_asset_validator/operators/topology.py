@@ -1,3 +1,5 @@
+import os
+
 import bmesh
 import bpy
 
@@ -5,12 +7,17 @@ from . import ObjectModeOnly, Steps
 from ..core.engine import load_config
 from ..core.mesh_utils import repair_invalid
 from ..core.state import clear_results
-from ..operations.topology import clean_topology, retopologize_steps, set_flow
+from ..operations.topology import InstantMeshes, clean_topology, retopologize_steps, set_flow
 from ..ui.redraw import redraw_view3d
 
 
 def _selected_meshes(context):
     return [obj for obj in context.selected_objects if obj.type == "MESH"]
+
+
+def instant_meshes_path(context) -> str:
+    addon = context.preferences.addons.get(__package__.rpartition(".")[0])
+    return addon.preferences.instant_meshes if addon else ""
 
 
 class ASSET_VALIDATOR_OT_clean_topology(ObjectModeOnly, bpy.types.Operator):
@@ -50,15 +57,20 @@ class ASSET_VALIDATOR_OT_retopologize(ObjectModeOnly, Steps, bpy.types.Operator)
     bl_description = (
         "Build a new all-quads '<name>_Retopo' object whose edge flow follows the curvature (QuadriFlow), "
         "with materials, UVs and normals resampled from the original. The original is hidden. "
-        "QuadriFlow runs in a background Blender, part by part, with progress in the status bar; Esc cancels"
+        "The remesher runs in its own process, part by part, with progress in the status bar; Esc cancels"
     )
     bl_options = {"REGISTER", "UNDO"}
 
+    remesher: bpy.props.EnumProperty(
+        name="Remesher",
+        items=[("QUADRIFLOW", "QuadriFlow", "Blender's own, in a background Blender"),
+               ("INSTANT_MESHES", "Instant Meshes", "The Instant Meshes executable set in the add-on's Preferences")],
+    )
     ratio: bpy.props.FloatProperty(
         name="Triangle Ratio", description="Target triangle count as a fraction of the original",
         default=0.5, min=0.01, max=2.0,
     )
-    use_symmetry: bpy.props.BoolProperty(name="Symmetry", description="Mirror the result on X", default=False)
+    use_symmetry: bpy.props.BoolProperty(name="Symmetry", description="Mirror the result on X (QuadriFlow only)", default=False)
 
     # Modal (Steps): a car is thousands of loose parts and a QuadriFlow run each, in a worker process.
     # Esc closes _work, which frees the half-done object's data and kills the worker; finished objects stay
@@ -68,15 +80,23 @@ class ASSET_VALIDATOR_OT_retopologize(ObjectModeOnly, Steps, bpy.types.Operator)
         if not self._objects:
             self.report({"ERROR"}, "Select at least one mesh object first")
             return False
+        self._path = instant_meshes_path(context) if self.remesher == "INSTANT_MESHES" else ""
+        if self.remesher == "INSTANT_MESHES" and not os.path.isfile(self._path):
+            self.report({"ERROR"}, "Set the Instant Meshes executable in Preferences > Add-ons > Asset Validator "
+                                   "(download it from github.com/wjakob/instant-meshes)")
+            return False
         repair_invalid(self._objects, self)
         self._created, self._notes, self._failed = [], [], []
         return True
 
     def _work(self):
-        """Retopologizes the objects in turn, yielding a status line while QuadriFlow runs."""
-        merge_distance = load_config().get("optimization", {}).get("merge_distance", 0.0001)
+        """Retopologizes the objects in turn, yielding a status line while the remesher runs."""
+        config = load_config()
+        merge_distance = config.get("optimization", {}).get("merge_distance", 0.0001)
+        crease = config.get("topology", {}).get("feature_angle", 30.0)
         for number, obj in enumerate(self._objects, 1):
-            steps = retopologize_steps(obj, self.ratio, self.use_symmetry, merge_distance)
+            remesher = InstantMeshes(self._path, crease) if self._path else None
+            steps = retopologize_steps(obj, self.ratio, self.use_symmetry, merge_distance, remesher)
             try:
                 while True:
                     done, total = next(steps)

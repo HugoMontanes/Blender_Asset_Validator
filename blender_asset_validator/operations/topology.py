@@ -92,13 +92,11 @@ def clean_bmesh(bm: bmesh.types.BMesh, surface: "Surface", cfg: dict, relax: boo
         _relax(bm, surface, cfg)
 
 
-def retopologize(obj: bpy.types.Object, ratio: float, symmetry: bool, merge_distance: float):
-    """(new object, note): quads built by QuadriFlow from obj's evaluated mesh,
-    one loose part at a time, with materials, UVs and normals resampled from the
-    original. Parts too small for QuadriFlow, or that it fails on or doesn't finish
-    in time, keep their original faces. `merge_distance` is in world units. Raises
-    RuntimeError if no part could be remeshed."""
-    steps = retopologize_steps(obj, ratio, symmetry, merge_distance)
+def retopologize(obj: bpy.types.Object, ratio: float, symmetry: bool, merge_distance: float, remesher=None):
+    """(new object, note): quads built by QuadriFlow (or `remesher`, an InstantMeshes) from obj's
+    evaluated mesh, one loose part at a time, with materials, UVs and normals resampled from the
+    original. Parts too small, failed or out of time keep their faces. Raises RuntimeError if none remeshed."""
+    steps = retopologize_steps(obj, ratio, symmetry, merge_distance, remesher)
     try:
         while True:
             next(steps)
@@ -107,10 +105,14 @@ def retopologize(obj: bpy.types.Object, ratio: float, symmetry: bool, merge_dist
         return end.value
 
 
-def retopologize_steps(obj: bpy.types.Object, ratio: float, symmetry: bool, merge_distance: float):
-    """retopologize() a little at a time, so the UI stays live while QuadriFlow runs
+def retopologize_steps(obj: bpy.types.Object, ratio: float, symmetry: bool, merge_distance: float, remesher=None):
+    """retopologize() a little at a time, so the UI stays live while the remesher runs
     in its own process: yields (parts done, parts to remesh), returns (new object,
     note). close() it to cancel at any moment; nothing is left behind."""
+    remesher = remesher or _Remesher()
+    name = remesher.name
+    ignored_symmetry = symmetry and not remesher.symmetric
+    symmetry = symmetry and remesher.symmetric
     mesh = bake_mesh(obj)
     if not mesh.polygons:
         bpy.data.meshes.remove(mesh)
@@ -134,7 +136,6 @@ def retopologize_steps(obj: bpy.types.Object, ratio: float, symmetry: bool, merg
     kept = [f for part in parts if len(part) < _MIN_PART_FACES and len(parts) > 1 for f in part]
     remeshed, failed, collapsed, capped, restored = [], 0, [], False, 0
     out = bmesh.new()
-    remesher = _Remesher()
     try:
         for done, part in enumerate(big):
             faces =max(8, round(target_faces * sum(len(f.verts) - 2 for f in part) / total_tris))
@@ -156,17 +157,17 @@ def retopologize_steps(obj: bpy.types.Object, ratio: float, symmetry: bool, merg
         yield len(big), len(big)  # all parts done: assembling and resampling still take seconds
         if not remeshed:
             raise RuntimeError(
-                f"All {len(parts)} loose parts have fewer than {_MIN_PART_FACES} faces: QuadriFlow would erase them, "
+                f"All {len(parts)} loose parts have fewer than {_MIN_PART_FACES} faces: {name} would erase them, "
                 "so there's nothing to remesh"
                 if not big else
-                f"QuadriFlow collapsed the mesh ({collapsed[0]} quads) — raise the Triangle Ratio"
+                f"{name} collapsed the mesh ({collapsed[0]} quads) — raise the Triangle Ratio"
                 if collapsed else
-                f"QuadriFlow didn't finish in time on {remesher.timed_out} part(s) — try another Triangle Ratio"
+                f"{name} didn't finish in time on {remesher.timed_out} part(s) — try another Triangle Ratio"
                 if remesher.timed_out else
-                "QuadriFlow failed: " + ", ".join(problems)
+                f"{name} failed: " + ", ".join(problems)
                 + " (Edit Mode > Select > All by Trait > Non Manifold)"
                 if problems else
-                "QuadriFlow failed on a clean manifold mesh — try another Triangle Ratio"
+                f"{name} failed on a clean manifold mesh — try another Triangle Ratio"
             )
         for result in remeshed:
             out.from_mesh(result)  # from_mesh appends to what's already in `out`
@@ -221,13 +222,15 @@ def retopologize_steps(obj: bpy.types.Object, ratio: float, symmetry: bool, merg
     if small:
         notes.append(f"{small} small part(s) kept as they were")
     if failed - remesher.timed_out:
-        notes.append(f"{failed - remesher.timed_out} part(s) QuadriFlow failed on kept as they were")
+        notes.append(f"{failed - remesher.timed_out} part(s) {name} failed on kept as they were")
     if remesher.timed_out:
-        notes.append(f"{remesher.timed_out} part(s) QuadriFlow didn't finish in time kept as they were")
+        notes.append(f"{remesher.timed_out} part(s) {name} didn't finish in time kept as they were")
     if collapsed:
-        notes.append(f"{len(collapsed)} thin part(s) QuadriFlow collapsed kept as they were ({', '.join(collapsed)} quads)")
+        notes.append(f"{len(collapsed)} thin part(s) {name} collapsed kept as they were ({', '.join(collapsed)} quads)")
     if restored:
-        notes.append(f"{restored:,} original face(s) kept where QuadriFlow lost thin detail")
+        notes.append(f"{restored:,} original face(s) kept where {name} lost thin detail")
+    if ignored_symmetry:
+        notes.append(f"Symmetry ignored: {name} has none")
     if capped:
         notes.append(f"capped at {_MAX_QUADS:,} quads per part")
     if degenerate:
@@ -281,6 +284,7 @@ class _Remesher:
     """QuadriFlow in a background Blender (remesh_worker.py), one part at a time. On some
     inputs it never returns (a car after Merge by Distance at 0.1 mm): a process can be
     killed at a time limit, an in-process call froze Blender for good. Esc stops it anytime."""
+    name, symmetric = "QuadriFlow", True
 
     def __init__(self):
         self._proc, self._dir, self._jobs, self._crashes, self.timed_out = None, None, 0, 0, 0
@@ -355,6 +359,71 @@ class _Remesher:
             self._proc.kill()
             self._proc.wait()
             self._proc = None
+
+
+class InstantMeshes(_Remesher):
+    """Instant Meshes (BSD-3), the executable the user downloaded, one process per part.
+    `crease` in degrees aligns the quads with hard edges: a cube's corners 6 mm off instead of 41."""
+    name, symmetric = "Instant Meshes", False
+
+    def __init__(self, path: str, crease: float):
+        super().__init__()
+        self.path, self.crease, self._worked = path, crease, False
+
+    def run(self, faces, target_faces: int, symmetry: bool, progress):
+        deadline = time.monotonic() + _time_limit(target_faces, sum(len(f.verts) - 2 for f in faces))
+        self._dir = self._dir or tempfile.mkdtemp(prefix="asset_validator_")
+        self._jobs += 1
+        src, dst = (os.path.join(self._dir, f"{self._jobs}_{kind}.obj") for kind in ("in", "out"))
+        verts = sorted({v for f in faces for v in f.verts}, key=lambda v: v.index)
+        index = {v: i for i, v in enumerate(verts, 1)}
+        with open(src, "w") as obj:
+            obj.writelines(f"v {v.co.x!r} {v.co.y!r} {v.co.z!r}\n" for v in verts)
+            obj.writelines("f " + " ".join(str(index[v]) for v in f.verts) + "\n" for f in faces)
+        # Pure-quad mode subdivides its quad-dominant mesh once: -f N gives about 4N quads
+        args = [self.path, src, "-o", dst, "-f", str(max(2, target_faces // 4)), "-d", "-c", f"{self.crease:g}"]
+        if any(e.is_boundary for f in faces for e in f.edges):
+            args.append("-b")
+        try:
+            self._proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                          creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except OSError as e:
+            raise RuntimeError(f"Couldn't start Instant Meshes ({self.path}): {e}") from e
+        while self._proc.poll() is None:
+            if time.monotonic() > deadline:
+                self._kill()
+                self.timed_out += 1
+                return None
+            yield progress
+        exit_code, self._proc = self._proc.returncode, None
+        if exit_code or not os.path.exists(dst):
+            if not self._worked and self._jobs >= 3:  # a broken executable never succeeds; a hard part can fail alone
+                raise RuntimeError(f"Instant Meshes failed on the first 3 parts (exit code {exit_code}) — check the executable in Preferences")
+            return None
+        while True:
+            try:
+                with open(dst) as obj:
+                    lines = obj.read().splitlines()
+                break
+            except PermissionError:  # on Windows an antivirus may hold it a moment
+                if time.monotonic() > deadline:
+                    return None
+                yield progress
+        self._worked = True
+        co, polys = [], []
+        for line in lines:
+            p = line.split()
+            if p and p[0] == "v":
+                co.append(tuple(map(float, p[1:4])))
+            elif p and p[0] == "f":
+                polys.append([int(c.split("/")[0]) - 1 for c in p[1:]])
+        mesh = bpy.data.meshes.new("_AssetValidator_part")
+        mesh.from_pydata(co, [], polys)
+        mesh.validate()  # a third-party OBJ: from_pydata keeps out-of-range indices and repeated vertices
+        if not mesh.polygons:
+            bpy.data.meshes.remove(mesh)
+            return None
+        return mesh
 
 
 def _part_mesh(bm, faces) -> bpy.types.Mesh:

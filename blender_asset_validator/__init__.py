@@ -22,7 +22,27 @@ from .core.engine import ENGINE_ITEMS, PRESET_ITEMS
 from .core.state import clear_results
 from .core.steps import STEPS
 
+def _absolute_instant_meshes(prefs, context):
+    # 4.2's file browser stores a path relative to the open .blend: it would break in another file
+    path = bpy.path.abspath(prefs.instant_meshes)
+    if path != prefs.instant_meshes:
+        prefs.instant_meshes = path
+
+
+class AssetValidatorPreferences(bpy.types.AddonPreferences):
+    bl_idname = __package__
+
+    instant_meshes: bpy.props.StringProperty(
+        name="Instant Meshes", subtype="FILE_PATH", update=_absolute_instant_meshes,
+        description="The Instant Meshes executable (github.com/wjakob/instant-meshes), for Retopologize's Remesher option",
+    )
+
+    def draw(self, context):
+        self.layout.prop(self, "instant_meshes")
+
+
 _CLASSES = (
+    AssetValidatorPreferences,
     ASSET_VALIDATOR_OT_validate,
     ASSET_VALIDATOR_OT_go_to_step,
     ASSET_VALIDATOR_OT_approve_step,
