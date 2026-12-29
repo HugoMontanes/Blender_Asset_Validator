@@ -18,6 +18,8 @@ _PROTECT_FACTOR = 10.0  # collapse cost added to protected edges
 # Not 0: the collapse decimator never collapses an edge whose two weights are both ~0,
 # which would turn the soft protection into a hard block and miss the triangle target
 _PROTECTED_WEIGHT = 0.001
+# A joint: 2+ bone weights above this. Over 0 took 62 % of an arm with automatic weights, 18 % over 0.2
+_JOINT_WEIGHT = 0.2
 
 
 def lods_of(obj: bpy.types.Object) -> List[bpy.types.Object]:
@@ -74,26 +76,38 @@ def _generate_lods(objects: List[bpy.types.Object], config: dict, work: bpy.type
             bpy.data.objects.remove(old_lod)  # frees the names so the new copies get them exactly
             if old_mesh is not None and old_mesh.users == 0:
                 bpy.data.meshes.remove(old_mesh)
-    depsgraph = bpy.context.evaluated_depsgraph_get()  # once: see bake_mesh
-    # shortcut: every source's evaluated mesh at once, in memory together; bake them in batches if that bites
-    bases = [(obj, bake_mesh(obj, depsgraph)) for obj in sources]  # modifiers applied: as check_polycount and the export
-    made, done = [], 0
+    # Skinned LODs are built in the rest pose, the base and the normals source alike: the Armatures they keep pose them
+    posing = [m for obj in sources for m in obj.modifiers if m.type == "ARMATURE" and m.object and m.show_viewport]
+    for m in posing:
+        m.show_viewport = False
+    made, done, bases = [], 0, []
     try:
+        depsgraph = bpy.context.evaluated_depsgraph_get()  # once: see bake_mesh
+        # shortcut: every source's evaluated mesh at once, in memory together; bake them in batches if that bites
+        bases = [(obj, bake_mesh(obj, depsgraph)) for obj in sources]  # modifiers applied: as check_polycount and the export
         for obj, base in bases:
-            created.extend(_lods_of_one(obj, base, levels, settings, clean, quads, max_deviation, work, made))
+            created.extend(_lods_of_one(obj, base, levels, settings, clean, quads, max_deviation, work, made, config))
             done += 1
     finally:
+        for m in posing:
+            m.show_viewport = True
         for _, base in bases[done:]:  # after an error: the bases not used up, or they stay as orphan meshes
             bpy.data.meshes.remove(base)
         for obj, level_idx, lod_obj in made:  # linked even after an error, as each one was before
+            for m in lod_obj.modifiers:  # copied while switched off
+                m.show_viewport = obj.modifiers[m.name].show_viewport
             obj[LOD_SLOT.format(level_idx)] = lod_obj  # an ID pointer: setting it rebuilds the scene graph too
             collection.objects.link(lod_obj)
     return created
 
 
-def _lods_of_one(obj, base, levels, settings, clean, quads, max_deviation, work, made) -> List[str]:
+def _lods_of_one(obj, base, levels, settings, clean, quads, max_deviation, work, made, config) -> List[str]:
     """obj's LOD objects from `base` (its evaluated mesh, removed here), appended to `made` as (obj, level, LOD)
     for the caller to link; one log line each."""
+    from ..checks.skinning import _bones, limit_influences  # here: checks.geometry imports this module
+    # None on a static mesh; a set (maybe empty: envelopes, non-deform bones) when an Armature will pose the LOD
+    rigged = any(m.type == "ARMATURE" and m.object for m in obj.modifiers)
+    bones = (_bones(obj, config) or [set()])[0] if rigged else None
     created = []
     mesh = base
     source_tris = _tri_count(base)
@@ -102,8 +116,6 @@ def _lods_of_one(obj, base, levels, settings, clean, quads, max_deviation, work,
         return [f"Skipped '{obj.name}': no faces to make LODs of"]
     if obj.type == "MESH" and obj.data.shape_keys:
         created.append(f"'{obj.name}' has shape keys: its LODs are baked in the current shape, without them")
-    if any(m.type == "ARMATURE" and m.object is not None for m in obj.modifiers):
-        created.append(f"'{obj.name}' deforms with an Armature: its LODs are baked in the current pose, without it")
     smooth = any(p.use_smooth for p in base.polygons)
     surface = Surface(base) if clean else None
     base_shape = _shape(base, obj.matrix_world)
@@ -114,12 +126,11 @@ def _lods_of_one(obj, base, levels, settings, clean, quads, max_deviation, work,
         suffix = level.get("suffix", f"_LOD{level_idx}")
         target = max(4, round(source_tris * level.get("ratio", 0.5)))
         mesh = _reduce(mesh, target, obj if smooth else None, surface, clean, settings if join else None,
-                       settings["flat"], work)
+                       settings["flat"], work, bones)
 
-        # ponytail: modifiers are baked in, so rigged meshes get a static LOD;
-        # rebuild from obj.data and re-add the Armature modifier if skinned assets need LODs
-        lod_obj = obj.copy()  # keeps transform, parent and custom props
-        lod_obj.modifiers.clear()
+        lod_obj = obj.copy()  # keeps transform, parent, custom props and modifiers
+        for m in [m for m in lod_obj.modifiers if not (m.type == "ARMATURE" and m.object)]:
+            lod_obj.modifiers.remove(m)  # baked into the mesh, the Armature's weights with it
         lod_obj.data = mesh
         lod_obj.name = mesh.name = f"{obj.name}{suffix}"
         lod_obj[_MARKER] = True
@@ -139,6 +150,10 @@ def _lods_of_one(obj, base, levels, settings, clean, quads, max_deviation, work,
             lod_obj[STRAY] = round(stray, 2)
             line += f": strays {stray:.1f} % of its size from the source (limit {max_deviation:g} %), give it a higher ratio"
         created.append(line)
+        cut = limit_influences(lod_obj, config)  # a collapsed vertex carries the weights of the ones it merged
+        if cut:
+            limit = config.get("skinning", {}).get("max_influences", 4)
+            created.append(f"'{lod_obj.name}': kept the {limit} largest bone weights on {cut:,} vertices")
     bpy.data.meshes.remove(base)
 
     return created
@@ -150,8 +165,9 @@ def _quad_share(mesh: bpy.types.Mesh) -> float:
 
 
 def _reduce(mesh: bpy.types.Mesh, target_tris: int, normals_source, surface, clean, join, flat_angle: float,
-            work: bpy.types.Scene) -> bpy.types.Mesh:
-    """New mesh: `mesh` reduced to ~target_tris without breaking its borders, seams or UV/material borders."""
+            work: bpy.types.Scene, bones) -> bpy.types.Mesh:
+    """New mesh: `mesh` reduced to ~target_tris without breaking its borders, seams or UV/material borders.
+    `bones`: None, or the groups of the Armature that will deform it, whose joints are kept."""
     tmp = bpy.data.objects.new("_AssetValidator_LOD_tmp", mesh.copy())
     work.collection.objects.link(tmp)
     try:
@@ -169,12 +185,14 @@ def _reduce(mesh: bpy.types.Mesh, target_tris: int, normals_source, surface, cle
             # file (83 ms with 3,000): many-part LODs stay quadratic there; drop it when 4.2 support goes
             with bpy.context.temp_override(object=tmp):
                 bpy.ops.mesh.customdata_custom_splitnormals_clear()
-        _write_protect_group(tmp)
-        planar = tmp.modifiers.new("planar", "DECIMATE")
-        planar.decimate_type = "DISSOLVE"
-        planar.angle_limit = flat_angle  # only truly flat regions — never changes the silhouette
-        planar.delimit = {"NORMAL", "MATERIAL", "SEAM", "UV"}
-        _bake_into(tmp, work)
+        _write_protect_group(tmp, bones or ())
+        # Not on a skinned mesh: in the rest pose a straight limb's elbow loops are flat, and it can't bend without them
+        if bones is None:
+            planar = tmp.modifiers.new("planar", "DECIMATE")
+            planar.decimate_type = "DISSOLVE"
+            planar.angle_limit = flat_angle  # only truly flat regions — never changes the silhouette
+            planar.delimit = {"NORMAL", "MATERIAL", "SEAM", "UV"}
+            _bake_into(tmp, work)
 
         tris = _tri_count(tmp.data)
         if tris > target_tris:
@@ -325,12 +343,15 @@ def _exported_shape(obj: bpy.types.Object, every: bool = False):
         evaluated.to_mesh_clear()
 
 
-def _write_protect_group(obj: bpy.types.Object) -> None:
-    """Low weight on the shape-defining vertices (topology.feature_verts), 1 elsewhere.
-    Collapse makes low-weight edges costlier to remove."""
+def _write_protect_group(obj: bpy.types.Object, bones) -> None:
+    """Low weight on the shape-defining vertices (topology.feature_verts) and the joints (weighted on 2+ of
+    `bones`), 1 elsewhere. Collapse makes low-weight edges costlier to remove."""
     bm = bmesh.new()
     bm.from_mesh(obj.data)
     protected = {v.index for v in feature_verts(bm)}
+    deform = {g.index for g in obj.vertex_groups if g.name in bones}
+    if deform:
+        protected |= {v.index for v in obj.data.vertices if sum(g.group in deform and g.weight > _JOINT_WEIGHT for g in v.groups) > 1}
     vert_count = len(bm.verts)
     bm.free()
 

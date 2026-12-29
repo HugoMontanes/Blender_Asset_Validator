@@ -92,12 +92,20 @@ def _vertices(n: int) -> str:
 
 
 def fix_influences(obj, config) -> str:
-    """Each vertex over the limit keeps its largest deforming weights, normalized to 1; the rest are left alone."""
+    if _bones(obj, config) is None:
+        return f"'{obj.name}' has no Armature deforming it"
+    limit = config.get("skinning", {}).get("max_influences", 4)
+    return f"'{obj.name}': kept the {limit} largest bone weights on {_vertices(limit_influences(obj, config))}"
+
+
+def limit_influences(obj, config) -> int:
+    """Each vertex over the limit keeps its largest deforming weights, normalized to 1; the rest are left alone.
+    How many vertices were cut. Reads obj's own weights: Fix is only offered when the Armature gets those."""
     limit = config.get("skinning", {}).get("max_influences", 4)
     bones = _bones(obj, config)
     if bones is None:
-        return f"'{obj.name}' has no Armature deforming it"
-    skin, _ = _skin(obj, bones[0], obj.data.vertices)  # only offered when the weights are obj's own
+        return 0
+    skin, _ = _skin(obj, bones[0], obj.data.vertices)
     fixed = 0
     for v, ws in skin.items():
         if len(ws) <= limit:
@@ -108,7 +116,7 @@ def fix_influences(obj, config) -> str:
         for w, group in ws[:limit]:
             obj.vertex_groups[group].add([v], w / total, "REPLACE")
         fixed += 1
-    return f"'{obj.name}': kept the {limit} largest bone weights on {_vertices(fixed)}"
+    return fixed
 
 
 def fix_stray_groups(obj, config) -> str:

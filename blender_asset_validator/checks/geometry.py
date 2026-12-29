@@ -37,7 +37,8 @@ def check_polycount(objects: List[bpy.types.Object], config: dict) -> List[Check
 
 @register_check(roles=("asset",))
 def check_lod_deform(objects: List[bpy.types.Object], config: dict) -> List[CheckResult]:
-    """Generate LODs bakes a static mesh: an asset that deforms or morphs has LODs that don't follow it in the engine."""
+    """LODs that don't deform or morph as their asset does stay still in the engine: Generate LODs keeps the
+    Armature but bakes the shape keys, and hand-made or older LODs may have neither."""
     results = []
     for obj in objects:
         lods = lods_of(obj)
@@ -49,7 +50,7 @@ def check_lod_deform(objects: List[bpy.types.Object], config: dict) -> List[Chec
                     message=f"'{obj.name}' {what}, but its LOD(s) {', '.join(still)} don't: "
                             "in the engine they stay in the shape they were baked in",
                     object_name=obj.name,
-                    fix_hint="Make those LODs by hand with the Armature and weights (or the shape keys), "
+                    fix_hint="Generate LODs again (it keeps the Armature), make them by hand with the shape keys, "
                              "or accept this if they're only seen still",
                     check_name="lod_deform",
                 ))

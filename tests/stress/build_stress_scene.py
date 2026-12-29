@@ -267,7 +267,7 @@ def row_modifiers(row):
 
     skinned = skinned_arm()
     row.add(skinned[0], "Arm skinned to a bent armature: the export is the posed mesh", extra=skinned[1:],
-            select=[skinned[0].name], forbid=["modifiers"], gap="LODs bake the pose and drop the Armature (known, phase 5); Generate LODs and lod_deform say so")
+            select=[skinned[0].name], forbid=["modifiers"], gap="LODs keep the Armature, built in the rest pose with the weights carried over and cut to skinning.max_influences")
 
     disp = plane("DisplaceUnapplied", 40, 40, 2, 2)
     tex = bpy.data.textures.new("StressClouds", "CLOUDS")
