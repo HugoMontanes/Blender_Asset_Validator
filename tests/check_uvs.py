@@ -402,8 +402,11 @@ def shrink_islands(obj):
         uv[mine] = uv[mine].mean(0) + (uv[mine] - uv[mine].mean(0)) * 1e-3
     obj.data.uv_layers[0].data.foreach_set("uv", uv.ravel())
 real_unwrap = uvs._unwrap
+unwrapped = []
 def shrunk_unwrap(obj, faces, conformal):
     out = real_unwrap(obj, faces, conformal)
+    # the margin-0 unwrap can butt two faces together along their own seam edge (5 islands in 5.3 after the checks above)
+    unwrapped.append(uvs.face_islands(obj.data, obj.data.uv_layers[0]).max() + 1)
     shrink_islands(obj)
     return out
 uvs._unwrap = shrunk_unwrap
@@ -413,8 +416,9 @@ finally:
     uvs._unwrap = real_unwrap
 st = uvs.uv_stats(scales, scales.data.uv_layers[0])
 density = st["island_uv_area"] / st["island_area"]
-check("auto unwrap: islands left at scales 1000x apart come out at one texel density, all 6 kept",
-      len(density) == 6 and np.allclose(density, density[0], rtol=0.05), f"{density / density[0]}")
+check("auto unwrap: islands left at scales 1000x apart come out at one texel density, every unwrapped island kept",
+      len(density) == unwrapped[-1] >= 5 and np.allclose(density, density[0], rtol=0.05),
+      f"{len(density)} of {unwrapped} islands, {density / density[0]}")
 # The pack rescales anyway, so only the float32 write before it sees the target: scaled up, never down
 # (5 shrunk islands outnumber the 1 normal one, so a median target would shrink that one 1000x)
 uneven = from_bm("EvenUp", cube)
