@@ -381,7 +381,25 @@ Blender is found via `-Blender`, `$env:BLENDER`, `blender` on PATH, the Microsof
 blender -b --factory-startup --python-exit-code 1 --python demo/build_showroom.py
 ```
 
-One collection per row: **01 Checks** has an object made to trip each check (n-gons, flipped faces, a fin on a shared edge, degenerate faces, unapplied transforms, a mesh over the triangle budget, no material, overlapping UVs, warped quads, hard edges off seams, poles, duplicate faces, a bad name, off texel density, an orphan `UCX_`, a `_high` with no low) and a clean reference; the next rows show each tool next to its result (Hard Surface Prep, Auto Unwrap, Clean Topology, Retopologize, LODs, a baked normal map, an Unreal export with LODs, `UCX_` and `SOCKET_`, heatmaps). It writes an `asset_validator.json` next to the .blend that turns off the pivot-at-origin rule, since a showroom spreads its assets out, and checks itself at the end: the build fails, listing the station, if an object doesn't raise the check its label promises (`Showroom_check.txt`). For the heatmap row, set the viewport to Solid > Attribute. To demo, select a row's objects and press **Validate**.
+It takes about 1.5 minutes (the sculpt row's retopo and bake are most of it). One collection per row:
+
+| Row | What it shows |
+|---|---|
+| 01 Checks | An object made to trip each check (n-gons, flipped faces, a fin on a shared edge, degenerate faces, unapplied transforms, over the triangle budget, no material, overlapping UVs, warped quads, hard edges off seams, poles, duplicate faces, a bad name, uneven texel density, an orphan `UCX_`, a `_high` with no low, faces lying on each other, a Mirror left open, a 3 mm screw, an origin off the asset, an overlapping lightmap UV, too many materials, a missing texture file, micro-triangles, an orphan `SOCKET_`) and a clean reference |
+| 02 Hard Surface | Hard Surface Prep with Bevel, Auto Unwrap, Make SubD High |
+| 03 Topology | Clean Topology, Retopologize, Set Flow |
+| 04 LODs | Generate LODs, and a hand-made LOD that sits away from its asset |
+| 05 Bake | A baked normal map and its high-poly |
+| 06 Export | An Unreal export with LODs, `UCX_` and `SOCKET_`; Set Pivot |
+| 07 Heatmaps | Quad Warp, Triangle Quality, UV Stretch, Texel Density |
+| 08 UVs | Set Texel Density, Map to Trim (with a trim sheet packed in the .blend) |
+| 09 Collisions | Generate Collision (hull, box, capsule, sphere) and Decompose with CoACD on a concave arch |
+| 10 Fix and Accept | Before and after Fix All; a warning accepted with its reason |
+| 11 Modular Kit | A kit piece that fits the grid, one off it, one with a hole |
+| 12 Rigged Character | A 19k-triangle tentacle on a 6-bone rig with a shape key and its skinned LODs; an arm with broken weights |
+| 13 Sculpt to Game Asset | A 499k-triangle sculpt named `_high`, and the low Retopologize makes from it, unwrapped and baked |
+
+It writes an `asset_validator.json` next to the .blend: the pivot-at-origin rule off (a showroom spreads its assets out), `modular.pattern` for row 11 and `uv.trim_sheets` for row 08. It checks itself at the end: the build fails, listing the station, if an object doesn't raise the check its label promises or a tool didn't leave its result (`Showroom_check.txt`). Heatmaps are drawn over the viewport and aren't saved in the file: select an object in row 07 and pick its heatmap in the panel (each label says which). The UV rows need Solid > Texture to show their textures. To demo, select a row's objects and press **Validate**.
 
 ---
 

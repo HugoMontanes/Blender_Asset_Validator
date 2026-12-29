@@ -186,9 +186,9 @@ def script():
 
     # Checks
     yield from fly(framing("01 Checks"), 2.0)
-    say("17 pipeline checks", "N-gons, flipped normals, non-manifold, UV overlaps, naming, polycount, texel density...")
+    checks = [o.name for o in bpy.data.collections["01 Checks"].objects if o.type in ("MESH", "EMPTY")]  # SOCKET_Orphan is an empty
+    say(f"{len(checks) - 1} pipeline checks", "N-gons, flipped normals, non-manifold, UV overlaps, naming, polycount, texel density...")  # CrateClean: none
     yield from hold(2.5)
-    checks = [o.name for o in bpy.data.collections["01 Checks"].objects if o.type == "MESH"]
     select(*checks)
     yield from hold(0.8)
     say("Validate Asset", "Runs every check on the selection, step by step, without freezing the UI")
