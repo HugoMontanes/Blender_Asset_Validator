@@ -46,6 +46,10 @@
     "trim_sheets": {},
     "trim_sheets_description": "Regex on material names -> its trim sheet's horizontal strips, [[v0, v1], ...] in 0-1 (e.g. {\"(?i)wall_trim\": [[0.75, 1], [0.5, 0.75]]}); Map to Trim numbers them in this order. A material with strips counts as tiling"
   },
+  "skinning": {
+    "max_influences": 4,
+    "max_influences_description": "Bone weights a vertex may have on a mesh an Armature deforms: the engine keeps this many (Unreal 8, Unity 4; the .glb for Godot is exported with 4)"
+  },
   "hard_surface": {
     "require_weighted_normal": false,
     "require_weighted_normal_description": "Mid-poly: every asset needs a Weighted Normal modifier (Hard Surface Prep adds one)"

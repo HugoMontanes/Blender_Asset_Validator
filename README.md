@@ -31,6 +31,7 @@ By default, each selected asset is exported to its own file, together with its L
 | **Topology** | Edge-flow rules: poles with 6+ edges, 3/5-edge poles on smoothly curved areas (hard corners are fine), sliver triangles, warped quads |
 | **Normals / manifold** | Faces facing against most of their part, closed parts facing inward (by signed volume), loose geometry, edges shared by 3+ faces |
 | **Surface** | On the mesh that exports, in world metres: faces lying on another facing the same way (they z-fight; a two-sided copy facing away doesn't count), faces passing through their own piece (loose pieces through each other are kitbash), pieces under `geometry.min_piece_size` (1 mm) across, whose **Fix** deletes them, and T-junctions, as INFO: a vertex resting on an open edge that isn't its own, where its surface carries on from that edge's face. Distances within `geometry.weld_distance` (0.1 mm). Select and Fix only without modifiers |
+| **Skin weights** | On a mesh an Armature deforms (by vertex groups), counting the bones that export (all of them, or only deforming ones with `export.use_armature_deform_only`): vertices with more bone weights than `skinning.max_influences` (4; 8 with Unreal, 4 again with `mobile`), which the engine cuts down, and whose **Fix** keeps each one's largest, normalized; vertices no bone weighs (they stay still), with **Show** and no Fix; and vertex groups that deform nothing, a group with weights named after no bone (misspelt?) or a bone's empty group, which **Fix** removes. Groups a modifier (Cloth and Soft Body included), shape key or particle system reads, and `uv_importance`, are left alone. With a Data Transfer, Mirror, Vertex Weight or Geometry Nodes modifier above the Armature, the weights are read as those leave them, without Fix or Show for the influences. Weights that don't add up to 1 aren't reported: Blender, the engines and the glTF exporter normalize them |
 | **Shading** | Hard edges off UV seams, GPU vertex cost; an error past `geometry.max_gpu_vertices` (65,535 in the `mobile` preset: 16-bit index buffers) |
 | **Mid-poly** | Assets without a Weighted Normal modifier, only when `hard_surface.require_weighted_normal` is set. **Fix** adds one |
 | **Collisions** | Collision meshes named after a mesh that doesn't exist (they'd be left out), and closed ones more than 1 % concave against their convex hull (Unreal collides with the hull) |
@@ -246,6 +247,8 @@ UV checks measure UV0 (the first UV map, the one the engine's materials sample) 
 
 `hard_surface.require_weighted_normal` makes a missing Weighted Normal modifier an error, for mid-poly projects (bevelled edges shaded by face-weighted normals instead of a baked normal map). Generated LODs are exempt: their normals are baked in.
 
+`skinning.max_influences` is how many bone weights a vertex may have: Unreal keeps 8 (4 on some platforms), Unity 4 by default, and the .glb for Godot is exported with 4.
+
 `roles.collision` and `roles.socket` are regexes on object names; the collision one names the mesh it belongs to with a `(?P<owner>...)` group.
 
 `bake.normal_g` is the normal map's green channel (`POS_Y` OpenGL, `NEG_Y` DirectX; the Unreal profile sets it), `bake.path` the folder for the baked maps and the bake pair files.
@@ -316,6 +319,7 @@ blender_asset_validator/
 |   |-- integrity.py         # Normals, manifold, surface (z-fighting, self-intersection, T-junctions, tiny pieces)
 |   |-- topology.py          # Edge-flow rules (poles, slivers, warped quads)
 |   |-- shading.py           # Hard edges off seams, GPU vertex cost, mid-poly Weighted Normal
+|   |-- skinning.py          # Bone influences, unweighted vertices, vertex groups that deform nothing
 |   |-- uvs.py               # UV overlap, texel density, stretch, gaps, 0-1, lightmap UV
 |   |-- materials.py
 |   `-- modifiers.py         # the mesh checks again on what unapplied modifiers export

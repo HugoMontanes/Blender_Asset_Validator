@@ -18,5 +18,8 @@
   "materials": {
     "max_texture_size": 2048,
     "max_materials": 2
+  },
+  "skinning": {
+    "max_influences": 4
   }
 }
