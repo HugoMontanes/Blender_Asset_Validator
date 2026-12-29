@@ -187,22 +187,24 @@ try:
     hm = mk("Heat", warped_grid)
     select(hm)
     AV.show_heatmap(metric="WARP")
-    attr = hm.data.color_attributes.get(heatmap.HEAT)
-    colors = [tuple(round(c, 2) for c in attr.data[p.loop_start].color[:3]) for p in hm.data.polygons] if attr else []
+    shown = heatmap.shown_colors(hm)
+    colors = [tuple(round(float(c), 2) for c in rgb) for rgb in shown] if shown is not None else []
     say(f"   warp colors per face: {colors}")
-    check("heatmap: attribute shown as active color", attr is not None and hm.data.color_attributes.active_color_name == heatmap.HEAT)
+    check("heatmap: shown", shown is not None)
     check("heatmap: warped quad red, flat quad blue, triangle gray",
           len(colors) == 3 and sorted(colors[:2]) == [(0.0, 0.2, 1.0), (1.0, 0.1, 0.0)] and colors[2] == (0.5, 0.5, 0.5), str(colors))
     AV.show_heatmap(metric="TRI_QUALITY")
-    attr = hm.data.color_attributes.get(heatmap.HEAT)
-    check("heatmap: replaced, not stacked", sum(a.name == heatmap.HEAT for a in hm.data.color_attributes) == 1)
-    sliver = attr.data[hm.data.polygons[2].loop_start].color
+    check("heatmap: replaced, not stacked", list(heatmap._SHOWN).count(hm.session_uid) == 1)
+    sliver = heatmap.shown_colors(hm)[2]
     check("heatmap: sliver triangle red", sliver[0] > 0.9 and sliver[1] < 0.5 and sliver[2] < 0.1, str(tuple(sliver)))
     AV.clear_heatmap()
-    check("heatmap: cleared", heatmap.HEAT not in hm.data.color_attributes)
+    check("heatmap: cleared", heatmap.shown_colors(hm) is None)
     select(crate); AV.show_heatmap(metric="WARP")
     export(crate)
-    check("heatmap: stripped on export", heatmap.HEAT not in crate.data.color_attributes)
+    check("heatmap: kept through an export", heatmap.shown_colors(crate) is not None)
+    crate.data.color_attributes.new(heatmap.HEAT, "FLOAT_COLOR", "CORNER")  # as older versions left it
+    export(crate)
+    check("heatmap: an old AV_heat stripped on export", heatmap.HEAT not in crate.data.color_attributes)
 
     # accepted warnings
     ng = mk("Warned", lambda bm: bm.faces.new([bm.verts.new((x, y, 0)) for x, y in ((0, 0), (1, 0), (1.5, 1), (0.5, 1.5), (-0.5, 1))]))

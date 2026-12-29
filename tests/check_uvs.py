@@ -333,7 +333,7 @@ check("heatmaps: no UVs is all gray", np.isnan(heatmap.METRICS["TEXEL_DENSITY"][
       and np.isnan(heatmap.METRICS["UV_STRETCH"][2](no_uv, CFG)).all())
 select(squashed)
 check("heatmap operator runs for the UV metrics", bpy.ops.asset_validator.show_heatmap(metric="UV_STRETCH") == {"FINISHED"}
-      and squashed.data.color_attributes.get("AV_heat") is not None)
+      and heatmap.shown_colors(squashed) is not None)
 
 # ---------- Set Texel Density ----------
 boxy = from_bm("Boxy", cube); smart_project(boxy)

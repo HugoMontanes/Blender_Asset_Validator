@@ -19,7 +19,7 @@ try:
     from blender_asset_validator.core.steps import STEPS
     from blender_asset_validator.checks.geometry import check_lod_error
     from blender_asset_validator.operations import lod as lod_ops
-    from blender_asset_validator.operations.heatmap import HEAT, show_heatmap
+    from blender_asset_validator.operations.heatmap import shown_colors, show_heatmap
     bav.register()
     scene = bpy.context.scene
     scene.asset_validator_engine = "unreal"
@@ -132,7 +132,7 @@ try:
     # 5: the heatmap, each way on its own
     def heat(o):
         show_heatmap(o, "LOD_ERROR", cfg)
-        return np.array([c.color[:] for c in o.data.color_attributes[HEAT].data]).reshape(-1, 4, 4)[:, 0, :3]
+        return shown_colors(o)
     red = lambda c: c[0] > 0.9 and c[2] < 0.1
     grid("Dome", bump=0.3)
     one = grid("Dome_LOD1", n=1)  # one quad: its triangle centres lie over flat ground, only the dome's vertices are off
@@ -154,7 +154,7 @@ try:
     one = grid("Strap_LOD1", n=1)
     check("... a lost detail between the samples still shows (the heatmap reads every vertex)", red(heat(one)[0]), str(heat(one)))
     show_heatmap(bump, "LOD_ERROR", cfg)
-    gray = np.array([c.color[:3] for c in bump.data.color_attributes[HEAT].data])
+    gray = shown_colors(bump)
     check("... and all gray on an asset", np.allclose(gray, 0.5))
 
     # 6: step, and nothing without LODs

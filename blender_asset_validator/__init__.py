@@ -8,6 +8,7 @@ from .operators.validate import ASSET_VALIDATOR_OT_validate, ASSET_VALIDATOR_OT_
 from .operators.fix import (
     ASSET_VALIDATOR_OT_fix_result, ASSET_VALIDATOR_OT_select_result, ASSET_VALIDATOR_OT_fix_all, ASSET_VALIDATOR_OT_waive_result,
 )
+from .operations import heatmap
 from .operators.heatmap import ASSET_VALIDATOR_OT_show_heatmap, ASSET_VALIDATOR_OT_clear_heatmap, ASSET_VALIDATOR_OT_mesh_analysis
 from .operators.lod import ASSET_VALIDATOR_OT_generate_lods
 from .operators.topology import ASSET_VALIDATOR_OT_clean_topology, ASSET_VALIDATOR_OT_retopologize, ASSET_VALIDATOR_OT_set_flow
@@ -99,9 +100,11 @@ def register():
     )
     bpy.types.Scene.asset_validator_step = bpy.props.IntProperty(min=0, max=len(STEPS) - 1)
     bpy.app.handlers.load_post.append(_clear_results_on_load)
+    heatmap.register()
 
 
 def unregister():
+    heatmap.unregister()
     bpy.app.handlers.load_post.remove(_clear_results_on_load)
     del bpy.types.Scene.asset_validator_step
     del bpy.types.Scene.asset_validator_guided

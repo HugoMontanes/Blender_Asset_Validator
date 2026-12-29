@@ -9,7 +9,7 @@ from ..core.engine import get_validation_objects, load_config, validate_and_stor
 from ..core.result import Severity
 from ..core.roles import bake_base, collisions_of, highs_of, is_lod, renamed_collision, role, sockets_of
 from ..operations.bake import add_triangulate
-from ..operations.heatmap import clear_heatmap
+from ..operations.heatmap import strip_old_heatmap
 from ..operations.lod import lods_of
 from .uvs import asset_meshes
 
@@ -24,7 +24,7 @@ class ASSET_VALIDATOR_OT_export(ObjectModeOnly, bpy.types.Operator):
         "Validate, then export each asset with its LODs, collisions and sockets laid out "
         "the way the Engine reads them (blocked if errors exist)"
     )
-    bl_options = {"REGISTER", "UNDO"}  # heatmaps are stripped from what gets written
+    bl_options = {"REGISTER", "UNDO"}  # an old heatmap attribute is stripped from what gets written
 
     def execute(self, context):
         config = load_config()
@@ -204,7 +204,7 @@ def _export_objects(config, objects, name, export_dir):
     fmt = export_cfg.get("format", "fbx")
     for obj in objects:
         if obj.type == "MESH":
-            clear_heatmap(obj)
+            strip_old_heatmap(obj)
     path = os.path.join(export_dir, f"{_sanitize_export_name(name)}{_EXTENSIONS[fmt]}")
     # Written from a temporary collection, not the selection: exporters skip hidden
     # selected objects, and collisions and LODs usually are hidden

@@ -3,7 +3,7 @@ import bpy
 from . import ObjectModeOnly
 from ..core.engine import load_config
 from ..core.mesh_utils import repair_invalid
-from ..operations.heatmap import METRICS, clear_heatmap, show_heatmap
+from ..operations.heatmap import METRICS, clear_all_heatmaps, show_heatmap
 
 
 def _view3d_spaces(context):
@@ -13,7 +13,8 @@ def _view3d_spaces(context):
 class ASSET_VALIDATOR_OT_show_heatmap(ObjectModeOnly, bpy.types.Operator):
     bl_idname = "asset_validator.show_heatmap"
     bl_label = "Heatmap"
-    bl_description = "Color the faces of the selected meshes by a quality metric (blue fine, red bad, gray not applicable)"
+    bl_description = ("Color the faces of the selected meshes by a quality metric (blue fine, red bad, gray not applicable), "
+                      "drawn over the viewport: the mesh isn't changed. Editing the mesh removes it")
     bl_options = {"REGISTER", "UNDO"}
 
     metric: bpy.props.EnumProperty(items=[(key, label, desc) for key, (label, desc, _) in METRICS.items()])
@@ -24,12 +25,8 @@ class ASSET_VALIDATOR_OT_show_heatmap(ObjectModeOnly, bpy.types.Operator):
             self.report({"ERROR"}, "Select at least one mesh object first")
             return {"CANCELLED"}
         config = load_config()
-        for mesh_owner in {obj.data: obj for obj in objects}.values():  # linked duplicates: once per mesh
-            show_heatmap(mesh_owner, self.metric, config)
-        for space in _view3d_spaces(context):
-            space.shading.type = "SOLID"
-            space.shading.color_type = "VERTEX"  # shown as "Attribute" in the UI
-        self.report({"INFO"}, f"{METRICS[self.metric][0]}: blue fine, red bad, gray not applicable")
+        notes = [f"'{obj.name}' {note}" for obj in objects if (note := show_heatmap(obj, self.metric, config))]
+        self.report({"INFO"}, f"{METRICS[self.metric][0]}: blue fine, red bad, gray not applicable" + "".join(f"; {n}" for n in notes))
         return {"FINISHED"}
 
 
@@ -83,13 +80,10 @@ class ASSET_VALIDATOR_OT_mesh_analysis(bpy.types.Operator):
 class ASSET_VALIDATOR_OT_clear_heatmap(ObjectModeOnly, bpy.types.Operator):
     bl_idname = "asset_validator.clear_heatmap"
     bl_label = "Clear Heatmap"
-    bl_description = "Remove the heatmap colors from every mesh and go back to material colors"
+    bl_description = "Remove the heatmaps from every mesh"
     bl_options = {"REGISTER", "UNDO"}
 
     def execute(self, context):
-        cleared = sum(clear_heatmap(obj) for obj in {o.data: o for o in context.scene.objects if o.type == "MESH"}.values())
-        for space in _view3d_spaces(context):
-            if space.shading.color_type == "VERTEX":
-                space.shading.color_type = "MATERIAL"
+        cleared = clear_all_heatmaps(context.scene.objects)
         self.report({"INFO"}, f"Cleared {cleared} heatmap(s)")
         return {"FINISHED"}

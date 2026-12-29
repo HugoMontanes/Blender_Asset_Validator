@@ -107,7 +107,7 @@ The **Engine** dropdown loads `config/engines/<engine>.json` on top of the defau
 
 ### Heatmaps
 
-**Heatmap** colors the selected meshes by a metric (blue fine, red bad, gray not applicable): *Quad Warp*, *Triangle Quality*, *Texel Density* (too dense or too sparse against the target), *UV Stretch* and *LOD Error* (on a LOD: the faces that stray from its asset, spikes or detail lost). It's a temporary color attribute (`AV_heat`) shown with Solid shading > Attribute; the ✕ button removes it, and Export strips it so it never reaches the engine.
+**Heatmap** colors the selected meshes by a metric (blue fine, red bad, gray not applicable): *Quad Warp*, *Triangle Quality*, *Texel Density* (too dense or too sparse against the target), *UV Stretch* and *LOD Error* (on a LOD: the faces that stray from its asset, spikes or detail lost). It's drawn over the 3D viewport, on top of any shading, without touching the mesh: nothing is saved in the .blend or exported, and the viewport's color mode stays as it was. It follows the object when it moves, and it's drawn where modifiers that keep the faces put them (a posed Armature; changing the pose removes it); with ones that change them (Subdivision, Mirror) it's drawn on the mesh before them, and the report says so. Editing the mesh (entering Edit Mode counts, even without an edit), the ✕ button or opening another file removes it, as do moving or scaling it for *Texel Density* and *LOD Error*, and editing or moving a LOD's asset for *LOD Error*: their colors no longer fit. An `AV_heat` color attribute left by older versions is removed by the ✕ button and by Export.
 
 ### Hard surface and UV tools
 
