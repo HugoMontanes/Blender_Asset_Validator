@@ -105,10 +105,11 @@ def retopologize(obj: bpy.types.Object, ratio: float, symmetry: bool, merge_dist
         return end.value
 
 
-def retopologize_steps(obj: bpy.types.Object, ratio: float, symmetry: bool, merge_distance: float, remesher=None):
-    """retopologize() a little at a time, so the UI stays live while the remesher runs
-    in its own process: yields (parts done, parts to remesh), returns (new object,
-    note). close() it to cancel at any moment; nothing is left behind."""
+def retopologize_steps(obj: bpy.types.Object, ratio: float, symmetry: bool, merge_distance: float, remesher=None,
+                       triangles: int = 0, budget: int = 0):
+    """retopologize() a little at a time, so the UI stays live while the remesher runs in its own process: yields
+    (parts done, parts to remesh), returns (new object, note); close() cancels, leaving nothing behind.
+    `triangles`: the target instead of `ratio`; `budget`: what the ratio may not go past (0: no limit)."""
     remesher = remesher or _Remesher()
     name = remesher.name
     ignored_symmetry = symmetry and not remesher.symmetric
@@ -120,7 +121,10 @@ def retopologize_steps(obj: bpy.types.Object, ratio: float, symmetry: bool, merg
     surface = Surface(mesh)
     smooth = any(p.use_smooth for p in mesh.polygons)
     source_tris = sum(len(p.vertices) - 2 for p in mesh.polygons)
-    target_faces = max(8, round(source_tris * ratio / 2))  # quad = 2 tris
+    asked = triangles or source_tris * ratio
+    over_budget = not triangles and 0 < budget < asked
+    asked = budget * 0.95 if over_budget else asked  # QuadriFlow overshoots by up to 2 % (Suzanne: 5,092 for 5,000)
+    target_faces = max(8, round(asked / 2))  # quad = 2 tris
     work = mesh.copy()
     local_distance = merge_distance / max(max(abs(c) for c in obj.matrix_world.to_scale()), 1e-12)
     problems = _repair_for_quadriflow(work, local_distance)  # only the copy; UVs come from `surface`
@@ -216,8 +220,8 @@ def retopologize_steps(obj: bpy.types.Object, ratio: float, symmetry: bool, merg
 
     notes = [f"{len(new_mesh.polygons):,} faces from {len(remeshed)} part(s)"]
     reached = sum(len(p.vertices) - 2 for p in new_mesh.polygons) / source_tris
-    if kept and reached > ratio * 1.5:  # a papercraft robot's 923 small parts kept it at 98 % with 25 % asked
-        notes.append(f"only down to {reached:.0%} of the triangles, not the {ratio:.0%} asked: the parts kept as they were keep theirs")
+    if kept and reached > asked / source_tris * 1.5:  # a papercraft robot's 923 small parts kept it at 98 % with 25 % asked
+        notes.append(f"only down to {reached:.0%} of the triangles, not the {asked / source_tris:.0%} asked: the parts kept as they were keep theirs")
     small = len(parts) - len(remeshed) - failed - len(collapsed)
     if small:
         notes.append(f"{small} small part(s) kept as they were")
@@ -231,6 +235,10 @@ def retopologize_steps(obj: bpy.types.Object, ratio: float, symmetry: bool, merg
         notes.append(f"{restored:,} original face(s) kept where {name} lost thin detail")
     if ignored_symmetry:
         notes.append(f"Symmetry ignored: {name} has none")
+    if over_budget:
+        notes.append(f"Triangle Ratio capped under the polycount budget ({budget:,} triangles)")
+    if not triangles and 0 < budget < reached * source_tris:
+        notes.append(f"still over the polycount budget ({budget:,}): lower the Triangle Ratio or set Target Triangles")
     if capped:
         notes.append(f"capped at {_MAX_QUADS:,} quads per part")
     if degenerate:
