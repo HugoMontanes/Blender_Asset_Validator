@@ -1,3 +1,4 @@
+import blf
 import bpy
 
 from ..core.engine import get_validation_objects, load_config
@@ -29,6 +30,59 @@ _STEP_TOOLS = {
 }
 
 
+_BUTTON_UNITS = {"select": 3.5, "fix": 3.0, "waive": 1.2}  # fixed widths, so the text gets the rest of its line
+_MARGIN_UNITS = 4.0  # the tabs, panel padding and one box, fitted on 5.3 screenshots
+_BOX_UNITS = 1.0  # each box nested inside that one
+
+
+def wrap(text, width, measure, first_width=None):
+    """Lines of whole words no wider than width (the first no wider than first_width); a lone word wider stays whole."""
+    lines, line = [], ""
+    for word in text.split():
+        candidate = f"{line} {word}" if line else word
+        if line and measure(candidate) > (first_width if first_width is not None and not lines else width):
+            lines.append(line)
+            line = word
+        else:
+            line = candidate
+    return lines + [line] if line else lines
+
+
+def text_measure(scale):
+    """Width in px of a text in the interface font at this scale."""
+    size = bpy.context.preferences.ui_styles[0].widget.points * scale
+
+    def measure(s):
+        blf.size(0, size)  # font 0 is shared: whatever drew last may have left another size on it
+        return blf.dimensions(0, s)[0]
+    return measure
+
+
+class _Wrapper:
+    """Draws labels wrapped to the region the panel is in, measured at each redraw."""
+    # ponytail: re-measured every redraw (3 ms for 100 findings, 30 ms for 1,000); cache by (text, width) if big reports lag
+    def __init__(self, context, nested=0):
+        self.context, self.nested = context, nested
+        self.unit = 20 * context.preferences.system.ui_scale
+        self.width = context.region.width - (_MARGIN_UNITS + nested * _BOX_UNITS) * self.unit
+        self.measure = text_measure(context.preferences.system.ui_scale)
+
+    def inside_box(self):
+        return _Wrapper(self.context, self.nested + 1)
+
+    def lines(self, text, icon=False, button_units=0.0):
+        width = self.width - (self.unit if icon else 0)  # every line of an icon's text is indented past it
+        return wrap(text, width, self.measure, width - button_units * self.unit)
+
+    def text_share(self, button_units):
+        """The split factor that leaves button_units for the buttons on a row of the full width."""
+        return max(0.3, 1 - button_units * self.unit / (self.width + self.unit))
+
+    def label(self, layout, text, icon="NONE"):
+        for i, line in enumerate(self.lines(text, icon != "NONE")):
+            layout.label(text=line, icon=icon if i == 0 or icon == "NONE" else "BLANK1")
+
+
 class ASSET_VALIDATOR_PT_main(bpy.types.Panel):
     bl_label = "Asset Validator"
     bl_idname = "ASSET_VALIDATOR_PT_main"
@@ -47,13 +101,14 @@ class ASSET_VALIDATOR_PT_main(bpy.types.Panel):
         except (OSError, ValueError) as e:  # usually a hand-edited asset_validator.json
             layout.label(text=f"Config error: {e}", icon="ERROR")
             return
+        wrapper = _Wrapper(context)
         if scene.asset_validator_guided:
-            _draw_guided(layout, scene, config)
+            _draw_guided(layout, scene, config, wrapper)
         else:
-            _draw_all_at_once(layout)
+            _draw_all_at_once(layout, wrapper)
 
 
-def _draw_all_at_once(layout):
+def _draw_all_at_once(layout, wrapper):
     results = get_results()
 
     col = layout.column(align=True)
@@ -90,7 +145,7 @@ def _draw_all_at_once(layout):
         layout.label(text="Run Validate Asset to check this scene", icon="INFO")
         return
 
-    errors = _draw_results(layout, results)
+    errors = _draw_results(layout, results, wrapper)
 
     layout.separator()
     export_row = layout.row()
@@ -108,7 +163,7 @@ def _draw_heatmap_row(layout):
     row.operator("asset_validator.clear_heatmap", text="", icon="X")
 
 
-def _draw_guided(layout, scene, config):
+def _draw_guided(layout, scene, config, wrapper):
     """Every step as a button (click one to start from it), then the current step's
     findings, fixes and tools, and Approve & Next."""
     current = scene.asset_validator_step
@@ -124,7 +179,9 @@ def _draw_guided(layout, scene, config):
     label, description, _ = STEPS[current]
     box = layout.box()
     box.label(text=f"Step {current + 1}: {label}", icon="PLAY")
-    box.label(text=description)
+    desc = box.column(align=True)
+    desc.scale_y = 0.8
+    wrapper.label(desc, description)
 
     row = box.row(align=True)
     row.scale_y = 1.3
@@ -144,7 +201,7 @@ def _draw_guided(layout, scene, config):
     if results is None:
         box.label(text="Click Check Step to see this step's findings", icon="INFO")
         return
-    errors = _draw_results(box, results)
+    errors = _draw_results(box, results, wrapper.inside_box())
 
     approve = box.row()
     approve.scale_y = 1.4
@@ -155,7 +212,7 @@ def _draw_guided(layout, scene, config):
         box.label(text="Fix this step's errors to approve it", icon="LOCKED")
 
 
-def _draw_results(layout, results) -> bool:
+def _draw_results(layout, results, wrapper) -> bool:
     """Summary line and the findings grouped by check; True if any is an error."""
     errors = [r for r in results if r.severity == Severity.ERROR]
     warnings = [r for r in results if r.severity == Severity.WARNING and r.waived is None]
@@ -185,28 +242,38 @@ def _draw_results(layout, results) -> bool:
                 sub.label(text=r.check_name.upper(), icon="PREFERENCES")
                 col.separator(factor=0.3)
 
-            row = col.row(align=True)
-            row.alert = r.severity == Severity.ERROR
-            row.active = r.waived is None
-            icon = _SEVERITY_ICON.get(r.severity, "DOT")
-            row.label(text=r.message, icon=icon)
-            if r.select is not None:
-                row.operator("asset_validator.select_result", text="Show", icon="RESTRICT_SELECT_OFF").result_index = idx
-            if r.fix is not None:
-                fix_op = row.operator("asset_validator.fix_result", text="Fix", icon="TOOL_SETTINGS")
-                fix_op.result_index = idx
-            if r.severity == Severity.WARNING and r.object_name:
-                waive = row.operator("asset_validator.waive_result", text="",
-                                     icon="CHECKBOX_HLT" if r.waived is not None else "CHECKBOX_DEHLT")
-                waive.result_index = idx
+            buttons = [b for b, shown in (("select", r.select is not None), ("fix", r.fix is not None),
+                                          ("waive", r.severity == Severity.WARNING and bool(r.object_name))) if shown]
+            units = sum(_BUTTON_UNITS[b] for b in buttons)
+            for i, line in enumerate(wrapper.lines(r.message, True, units)):
+                row = col.row()
+                row.alert = r.severity == Severity.ERROR
+                row.active = r.waived is None
+                if i == 0 and buttons:  # a split, as a row shrinks fixed-width buttons next to a label
+                    row = row.split(factor=wrapper.text_share(units))
+                row.label(text=line, icon=_SEVERITY_ICON.get(r.severity, "DOT") if i == 0 else "BLANK1")
+                if i == 0 and buttons:
+                    _draw_buttons(row.row(), r, idx, buttons)
 
             hint = f"Accepted: {r.waived}" if r.waived is not None else r.fix_hint and f"→ {r.fix_hint}"
             if hint:
-                hint_row = col.row()
-                hint_row.scale_y = 0.7
-                hint_row.active = r.waived is None
-                hint_row.label(text=f"   {hint}")
+                hint_col = col.column(align=True)
+                hint_col.scale_y = 0.7
+                hint_col.active = r.waived is None
+                wrapper.label(hint_col, hint, icon="BLANK1")
 
             col.separator(factor=0.5)
 
     return bool(errors)
+
+
+def _draw_buttons(row, r, idx, buttons):
+    look = {"select": ("asset_validator.select_result", "Show", "RESTRICT_SELECT_OFF"),
+            "fix": ("asset_validator.fix_result", "Fix", "TOOL_SETTINGS"),
+            "waive": ("asset_validator.waive_result", "", "CHECKBOX_HLT" if r.waived is not None else "CHECKBOX_DEHLT")}
+    row.alignment = "RIGHT"  # keeps each button at its own width
+    for b in buttons:
+        sub = row.row(align=True)
+        sub.ui_units_x = _BUTTON_UNITS[b]
+        idname, text, icon = look[b]
+        sub.operator(idname, text=text, icon=icon).result_index = idx
