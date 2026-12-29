@@ -6,7 +6,8 @@ every tool on each case and compares. The case list also goes to StressTest_mani
 
 Case fields: expect = checks that should fire, forbid = checks that must not (false positives),
 artist_ok = fires but is intended (an artist would accept it), gap = what an artist expects that no check
-covers yet, tools = which run_stress.py runs ("auto" picks by size)."""
+covers yet, tools = which run_stress.py runs ("auto" picks by size), engine / preset / config = the profile the
+case is validated with (config is merged into asset_validator.json)."""
 import json
 import math
 import os
@@ -148,7 +149,8 @@ class Row:
         self.x += w / 2 + GAP
         self.depth = max(self.depth, depth if depth is not None else dims.y)
 
-    def add(self, obj, intent, expect=(), forbid=(), artist_ok=(), gap="", tools="auto", extra=(), select=None, place=True, on=None):
+    def add(self, obj, intent, expect=(), forbid=(), artist_ok=(), gap="", tools="auto", extra=(), select=None, place=True, on=None,
+            engine="unreal", preset="NONE", config=None):
         """One case: `obj` is placed and linked; `extra` are linked only; `select` (names) is the validation set."""
         for o in (obj, *extra):
             if o.name not in self.collection.objects:  # tools need theirs in the view layer first
@@ -163,6 +165,7 @@ class Row:
             "name": obj.name, "row": self.collection.name, "intent": intent,
             "select": select or [obj.name], "objects": [obj.name, *(e.name for e in extra)],
             "on": on, "expect": list(expect), "forbid": list(forbid), "artist_ok": list(artist_ok), "gap": gap, "tools": tools,
+            "engine": engine, "preset": preset, "config": config or {},
         })
         return obj
 
@@ -407,6 +410,18 @@ def row_organic(row):
     mirror_uvs(head)
     row.add(head, "Character-style head with the left half's UVs mirrored on the right (stacked on purpose)",
             forbid=["uvs"])
+
+    def sunken(bm):  # one parallel pushed in and left selected, as a flattening bevel leaves it: Set Flow's input
+        bmesh.ops.create_uvsphere(bm, u_segments=32, v_segments=16, radius=0.6, calc_uvs=True)
+        ring = {v for v in bm.verts if abs(v.co.z - 0.6 * math.cos(math.radians(67.5))) < 1e-4}
+        for v in ring:
+            v.co.xy *= 0.8
+        for e in bm.edges:
+            e.select = e.verts[0] in ring and e.verts[1] in ring
+        for v in ring:
+            v.select = True
+    row.add(from_bm("FlowSunken", sunken, smooth=True), "Sphere with a sunken loop, selected: Set Flow puts it back on the curve",
+            forbid=["*error"])
 
 
 def mirror_uvs(obj):
@@ -669,6 +684,128 @@ def row_pipeline(row):
             expect=["lod_error"])  # 2.4 m to the side: the export keeps it there. Its export grouping is tested in check_validation
 
 
+def row_rigs_kits(row):
+    def slab(sx, sy, sz):
+        return lambda bm: (cube(1.0)(bm), bmesh.ops.scale(bm, vec=(sx, sy, sz), verts=bm.verts),
+                           bmesh.ops.translate(bm, vec=(0, 0, sz / 2), verts=bm.verts))
+    row.add(from_bm("KitWall_2x2", slab(2.0, 0.2, 2.0)), "Kit wall 2 x 2 m on the 1 m grid (modular.pattern ^Kit)", forbid=["modular"])
+    row.add(from_bm("KitWall_Offgrid", slab(2.05, 0.2, 2.0)), "Kit wall 2.05 m wide: off the grid by 5 cm", expect=["modular"])
+    row.add(from_bm("KitFloor_Hole", then(lambda bm: bmesh.ops.create_grid(bm, x_segments=4, y_segments=4, size=1.0, calc_uvs=True),
+                                          lambda bm: bmesh.ops.delete(bm, geom=[f for f in bm.faces if f.calc_center_median().length < 0.5], context="FACES"))),
+            "Kit floor with a hole in the middle: open edges where no piece meets it", expect=["modular"])
+
+    def tube(bm):
+        cyl(12, 2.0, 0.2)(bm)
+        bmesh.ops.translate(bm, vec=(0, 0, 1), verts=bm.verts)
+        bmesh.ops.subdivide_edges(bm, edges=[e for e in bm.edges if abs(e.verts[0].co.z - e.verts[1].co.z) > 1], cuts=11)
+
+    def linear(bones):  # each vertex between the two nearest bone centres
+        def weights(z):
+            t = min(max(z / (2.0 / bones) - 0.5, 0.0), bones - 1.0)
+            i = min(int(t), bones - 2)
+            return [1 - (t - i) if b == i else t - i if b == i + 1 else 0.0 for b in range(bones)]
+        return weights
+    bad = skinned(from_bm("SkinnedBadWeights", tube, smooth=True), chain("BadWeightsRig", 2, 2.0, 50), linear(2))
+    for v in bad.data.vertices[:24]:
+        for g in bad.vertex_groups:
+            g.remove([v.index])
+    bad.vertex_groups.new(name="Helper_old").add([v.index for v in bad.data.vertices], 0.2, "REPLACE")
+    no_rig = "The export writes the mesh alone: no Armature and no vertex groups in the FBX (an imported copy has neither)"
+    add_rigged(row, bad, "Skinned arm: 24 vertices with no weight, a group no bone has", expect=["skin_weights"], gap=no_rig)
+    many = skinned(from_bm("SkinnedTenInfluences", tube, smooth=True), chain("TenBonesRig", 10, 2.0, 10), lambda z: [0.1] * 10)
+    add_rigged(row, many, "Every vertex on 10 bones at 0.1: over Unreal's 8 influences", expect=["skin_weights"], gap=no_rig)
+
+    morph = rock("MorphRock", 4)
+    morph.shape_key_add(name="Basis")
+    for p in morph.shape_key_add(name="Squash").data:
+        p.co.z *= 0.6
+    row.add(morph, "Rock with a shape key + a hand-made MorphRock_LOD1 without it", extra=[rock("MorphRock_LOD1", 3)],
+            select=["MorphRock", "MorphRock_LOD1"], on="MorphRock", expect=["lod_deform"])
+    row.add(from_bm("PebbleMicro", lambda bm: bmesh.ops.create_icosphere(bm, subdivisions=6, radius=0.5, calc_uvs=True), smooth=True),
+            "20k-tri pebble with no LODs: its triangles are under 4 px at min_screen_size", expect=["micro_triangles"])
+    row.add(from_bm("TexturesBad", cube(1.0), mat=bad_textures()),
+            "1000x600 base colour, 8192 px emission, a normal map in sRGB named WoodNormal", expect=["materials"])
+
+
+def chain(name, bones, length, curl):
+    """An Armature object of `bones` bones up z to `length`, each posed `curl` degrees; not linked to the scene."""
+    rig = bpy.data.objects.new(name, bpy.data.armatures.new(name))
+    bpy.context.scene.collection.objects.link(rig)
+    bpy.context.view_layer.objects.active = rig
+    bpy.ops.object.mode_set(mode="EDIT")
+    parent = None
+    for i in range(bones):
+        bone = rig.data.edit_bones.new(f"Bone{i}")
+        bone.head, bone.tail, bone.parent = (0, 0, i * length / bones), (0, 0, (i + 1) * length / bones), parent
+        parent = bone
+    bpy.ops.object.mode_set(mode="OBJECT")
+    bpy.context.scene.collection.objects.unlink(rig)
+    for pose in rig.pose.bones:
+        pose.rotation_mode, pose.rotation_euler = "XYZ", (math.radians(curl), 0, 0)
+    return rig
+
+
+def skinned(obj, rig, weights):
+    """obj parented and skinned to rig, weights(z) -> one weight per bone (0 = not in that group)."""
+    groups = [obj.vertex_groups.new(name=b.name) for b in rig.data.bones]
+    for v in obj.data.vertices:
+        for g, w in zip(groups, weights(v.co.z)):
+            if w > 0:
+                g.add([v.index], w, "REPLACE")
+    obj.modifiers.new("Armature", "ARMATURE").object = rig
+    obj.parent = rig
+    return obj
+
+
+def add_rigged(row, obj, intent, **kw):
+    row.add(obj, intent, extra=[obj.parent], select=[obj.name], **kw)
+    obj.location = (0, 0, 0)  # add() moved the rig by the mesh's offset: the mesh goes back onto its rig
+
+
+def bad_textures():
+    mat = material("M_BadTextures")
+    tree, bsdf = mat.node_tree, mat.node_tree.nodes["Principled BSDF"]
+    folder = os.path.join(HERE, "textures")
+    os.makedirs(folder, exist_ok=True)
+    nodes = []
+    for file, (w, h) in (("T_Odd_D.png", (1000, 600)), ("T_Huge_E.png", (8192, 16)), ("WoodNormal.png", (64, 64))):
+        image = bpy.data.images.new(file, w, h)
+        image.pixels.foreach_set(np.tile(np.float32([0.5, 0.5, 1.0, 1.0]), w * h))
+        image.filepath_raw, image.file_format = os.path.join(folder, file), "PNG"
+        image.save()
+        bpy.data.images.remove(image)
+        node = tree.nodes.new("ShaderNodeTexImage")
+        node.image = bpy.data.images.load(os.path.join(folder, file))  # loaded as sRGB, a normal map included
+        nodes.append(node)
+    normal = tree.nodes.new("ShaderNodeNormalMap")
+    tree.links.new(nodes[0].outputs["Color"], bsdf.inputs["Base Color"])
+    tree.links.new(nodes[1].outputs["Color"], bsdf.inputs["Emission Color"])
+    tree.links.new(nodes[2].outputs["Color"], normal.inputs["Color"])
+    tree.links.new(normal.outputs["Normal"], bsdf.inputs["Normal"])
+    return mat
+
+
+def row_profiles(row, config):
+    from blender_asset_validator.operations import hard_surface
+    wn = {"hard_surface": {"require_weighted_normal": True}}
+    row.add(from_bm("MidPolyNoWN", cube(1.0)), "Mid-poly profile (require_weighted_normal) and no Weighted Normal: Fix adds it",
+            expect=["weighted_normal"], config=wn)
+    prepped = from_bm("MidPolyPrepped", cube(1.0), uvs=False)
+    row.collection.objects.link(prepped)
+    hard_surface.prep_mesh(prepped, config, math.radians(30), bevel=True)
+    hard_surface.add_modifiers(prepped, 2)
+    row.add(prepped, "Same profile, after Prep + Bevel (which adds the Weighted Normal)", forbid=["weighted_normal"], config=wn)
+    row.add(rock("RockMobile", 5), "5,120-tri rock on the mobile preset (budget 5,000)", expect=["polycount"], preset="mobile")
+    row.add(from_bm("CapsCinematic", cyl(8, 1.0, 0.5)), "Octagon caps (ngons) on the cinematic preset, which allows them",
+            forbid=["ngons"], preset="cinematic")
+    godot = from_bm("GodotBarrel", cyl(16, 1.0, 0.4))
+    hull = from_bm("GodotBarrel-colonly", cyl(8, 1.05, 0.45), mat=None)
+    hull.display_type = "WIRE"
+    row.add(godot, "Godot: a barrel and its Name-colonly collision; one .glb, no generated LODs, Decompose refused",
+            extra=[hull], select=["GodotBarrel", "GodotBarrel-colonly"], forbid=["collisions", "naming"], engine="godot")
+    row.add(from_bm("UnityProp", cube(1.0)), "Unity: Name_LOD0..n, UCX_ only (no capsule or sphere names)", engine="unity", tools="all")
+
+
 # --------------------------------------------------------------------------------------------- 10
 
 REAL = [  # (collection, path, intent)
@@ -738,7 +875,8 @@ def main():
     scene = bpy.context.scene
     scene.asset_validator_engine = "unreal"
     with open(os.path.join(HERE, engine.PROJECT_CONFIG), "w", encoding="utf-8") as f:
-        json.dump({"transforms": {"check_location": False}, "export": {"path": "//_out/exports/"}}, f, indent=2)
+        json.dump({"transforms": {"check_location": False}, "export": {"path": "//_out/exports/"}, "modular": {"pattern": "^Kit"},
+                   "uv": {"trim_sheets": {"(?i)trim": [[0.75, 1.0], [0.5, 0.75], [0.25, 0.5], [0.0, 0.25]]}}}, f, indent=2)
     bpy.ops.wm.save_as_mainfile(filepath=OUT)  # relative paths (textures, config) need the .blend's folder
     config = engine.load_config()
     DEFAULT = material("M_Stress", (0.62, 0.6, 0.58))
@@ -750,6 +888,7 @@ def main():
                          ("03 Hard surface", lambda r: row_hard_surface(r, config)), ("04 Organic and scans", row_organic),
                          ("05 Environment and UVs", row_environment), ("06 Foliage", row_foliage),
                          ("07 Robustness", row_robustness), ("08 Pipeline naming", row_pipeline),
+                         ("09 Rigs, kits and textures", row_rigs_kits), ("11 Engines and presets", lambda r: row_profiles(r, config)),
                          ("10 Real models", import_real)):
         t = time.perf_counter()
         row = Row(title, y)
@@ -775,6 +914,8 @@ def main():
     bpy.ops.wm.save_as_mainfile(filepath=OUT)
     lines = [f"STRESS FAIL {p}" for p in problems] or [
         f"STRESS OK: {len(CASES)} cases, {sum(tris.values()):,} tris in {len(tris)} meshes, built in {time.perf_counter() - t0:.0f}s"]
+    with open(os.path.join(HERE, "StressTest_check.txt"), "w", encoding="utf-8") as f:  # the Store's Blender drops stdout
+        f.write("\n".join(lines) + "\n")
     print("\n".join(lines))
     if problems:
         raise SystemExit(1)

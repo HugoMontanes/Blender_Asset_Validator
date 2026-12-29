@@ -1,6 +1,9 @@
 """Runs every case of StressTest.blend through the add-on the way an artist would: Validate, Export, Generate
-LODs, Retopologize, Make SubD High + Bake, Clean Topology / Auto Unwrap / Prep (each on a copy), then Fix All
-and Export again. One Blender per case, so a crash or a hang is a finding, not the end of the run.
+LODs, the heatmaps, Retopologize, Make SubD High + Bake, the tools that rewrite a mesh (each on a copy: Clean
+Topology, Auto Unwrap, Prep, Set Texel Density, Map to Trim, Set Flow, Set Pivot, Generate Collision x4,
+Decompose), Fix All and Export again, then Show, Mesh Analysis, Accept every warning, the guided steps and
+Export Bake Pairs. Plus the whole scene on each engine and preset, and the CLI's report. One Blender per case,
+so a crash or a hang is a finding, not the end of the run.
     python tests/stress/run_stress.py [--jobs 3] [--timeout 1500] [case ...]
 Writes tests/stress/_out/results/<case>.json (after every step, so a killed run keeps what it did),
 _out/logs/<case>.log, _out/work/<case>.blend (the case after its tools: open it to look) and _out/summary.json."""
@@ -16,7 +19,10 @@ OUT = os.path.join(HERE, "_out")
 BLEND = os.path.join(HERE, "StressTest.blend")
 MANIFEST = os.path.join(HERE, "StressTest_manifest.json")
 BLENDER = os.environ.get("BLENDER", r"C:\Program Files\Blender Foundation\Blender 5.2\blender.exe")
-SCENE_CASE = "__whole_scene__"
+SCENES = {"__whole_scene__": ("unreal", "NONE"), "__scene_unity__": ("unity", "NONE"), "__scene_godot__": ("godot", "NONE"),
+          "__scene_mobile__": ("unreal", "mobile"), "__scene_cinematic__": ("unreal", "cinematic")}  # (engine, preset)
+CLI_CASE = "__cli__"
+COACD = os.path.join(OUT, "coacd_site")
 
 
 # ------------------------------------------------------------------------------------------ orchestrator
@@ -28,26 +34,37 @@ def orchestrate(argv):
     wanted = [a for i, a in enumerate(argv) if not a.startswith("--") and (i == 0 or argv[i - 1] not in ("--jobs", "--timeout"))]
     with open(MANIFEST, encoding="utf-8") as f:
         cases = json.load(f)
-    names = [c["name"] for c in cases] + [SCENE_CASE]
+    names = [c["name"] for c in cases] + [*SCENES, CLI_CASE]
     names = [n for n in names if not wanted or n in wanted]
     weight = {c["name"]: c.get("tris", 0) for c in cases}
-    names.sort(key=lambda n: -weight.get(n, 10 ** 9 if n == SCENE_CASE else 0))  # heaviest first: they set the wall time
+    names.sort(key=lambda n: -weight.get(n, 10 ** 9 if n in SCENES or n == CLI_CASE else 0))  # heaviest first: they set the wall time
     for d in ("results", "logs", "work"):
         os.makedirs(os.path.join(OUT, d), exist_ok=True)
+    unpack_coacd()
 
     def run(name):
         safe = _safe(name)
         log = os.path.join(OUT, "logs", safe + ".log")
         t = time.perf_counter()
+        report = os.path.join(OUT, "work", "cli_report.html")
+        command = ([BLENDER, "-b", "--factory-startup", "--python", os.path.join(REPO, "blender_asset_validator", "cli.py"),
+                    "--", "--jobs", "1", "--report", report, BLEND] if name == CLI_CASE else
+                   [BLENDER, "-b", "--factory-startup", "--python-exit-code", "2", "--python", __file__, "--", "case", name])
+        result_path = os.path.join(OUT, "results", safe + ".json")
+        for stale in (report if name == CLI_CASE else None, result_path):  # a case killed before its first step left none
+            if stale and os.path.exists(stale):
+                os.remove(stale)
         with open(log, "w", encoding="utf-8", errors="replace") as out:
             try:
-                code = subprocess.run([BLENDER, "-b", "--factory-startup", "--python-exit-code", "2", "--python", __file__, "--", "case", name],
-                                      stdout=out, stderr=subprocess.STDOUT, timeout=timeout).returncode
+                code = subprocess.run(command, stdout=out, stderr=subprocess.STDOUT, timeout=timeout).returncode
             except subprocess.TimeoutExpired:
                 code = "timeout"
+                kill_blender(name)
         seconds = time.perf_counter() - t
-        result_path = os.path.join(OUT, "results", safe + ".json")
         result = json.load(open(result_path, encoding="utf-8")) if os.path.exists(result_path) else {"case": name, "steps": []}
+        if name == CLI_CASE:  # exit 1 = the scene has errors, which it does on purpose
+            result["steps"] = [{"step": "cli", "ok": code in (0, 1) and os.path.exists(report),
+                                "report_bytes": os.path.getsize(report) if os.path.exists(report) else 0}]
         result["process"] = {"exit": code, "seconds": round(seconds, 1)}
         with open(result_path, "w", encoding="utf-8") as f:
             json.dump(result, f, indent=1, ensure_ascii=False)
@@ -63,13 +80,43 @@ def orchestrate(argv):
 
 
 def verdict(result):
-    v = next((s for s in result.get("steps", []) if s["step"] == "validate"), None)
-    if v is None or "expectation" not in v:
-        return "no validation"
-    e = v["expectation"]
-    bad = [f"missed {e['missed']}" if e["missed"] else "", f"false+ {e['false_positive']}" if e["false_positive"] else ""]
-    crashed = [s["step"] for s in result["steps"] if not s.get("ok", True)]
+    steps = result.get("steps", [])
+    crashed = [s["step"] for s in steps if not s.get("ok", True)]
+    cut = [s["step"] for s in steps if "ok" not in s]  # started, never finished: the run was killed in it
+    v = next((s for s in steps if s["step"] == "validate"), None)
+    e = v.get("expectation") if v else None
+    bad = [f"missed {e['missed']}" if e and e["missed"] else "", f"false+ {e['false_positive']}" if e and e["false_positive"] else "",
+           "no validation" if v is None and not steps else ""]
+    bad += [f"{s['step']}: {s['finding']}" for s in steps if s.get("finding")]
+    bad += [f"CUT in {cut}" if cut else "", "TIMEOUT" if result.get("process", {}).get("exit") == "timeout" else ""]
     return " ".join(b for b in bad if b) + (f" FAILED {crashed}" if crashed else "") or "as expected"
+
+
+def kill_blender(name):
+    """The Store's launcher starts Blender apart from itself: a timeout kills the launcher and leaves Blender running."""
+    # ponytail: Windows only, and a CoACD worker the case started keeps running; kill those too if a run stalls on them
+    if sys.platform == "win32":
+        tail = "cli.py*" if name == CLI_CASE else "case " + name.replace("'", "''")
+        subprocess.run(["powershell", "-NoProfile", "-Command",
+                        "Get-CimInstance Win32_Process -Filter \"Name='blender.exe'\" | Where-Object { $_.CommandLine -like '*"
+                        + tail + "' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }"])
+
+
+def unpack_coacd():
+    """CoACD from this platform's wheel, where an installed extension's wheels land (on sys.path), once per run."""
+    import glob
+    import shutil
+    import zipfile
+    tag = {"win32": "win_amd64", "linux": "manylinux", "darwin": "macosx"}.get(sys.platform, sys.platform)
+    wheels = glob.glob(os.path.join(REPO, "blender_asset_validator", "wheels", f"coacd-*{tag}*.whl"))
+    shutil.rmtree(COACD, ignore_errors=True)  # a half-unpacked one from a killed run can't be reused
+    if not wheels:
+        print("no CoACD wheel (python tools/fetch_wheels.py): Decompose will say it isn't installed")
+        return
+    try:
+        zipfile.ZipFile(wheels[0]).extractall(COACD)
+    except PermissionError as e:  # a CoACD worker left from a killed run holds its DLL
+        print(f"CoACD not unpacked ({e}): stop the leftover python.exe running decompose_worker.py")
 
 
 def _safe(name):
@@ -82,11 +129,13 @@ def in_blender(name):
     import contextlib
     import faulthandler
     import io
+    import shutil
     import traceback
     # A hang shows up in the log as the stack it's stuck in (STRESS_DUMP seconds apart, default 300)
     faulthandler.dump_traceback_later(int(os.environ.get("STRESS_DUMP", 300)), repeat=True)
 
     import bpy
+    import numpy as np
     sys.path.insert(0, REPO)
     import blender_asset_validator as bav
     from blender_asset_validator.core import engine
@@ -95,14 +144,18 @@ def in_blender(name):
 
     with open(MANIFEST, encoding="utf-8") as f:
         cases = {c["name"]: c for c in json.load(f)}
-    if name == SCENE_CASE:
-        case = {"name": name, "intent": "Select everything and Validate once, like an artist checking a whole scene",
+    if os.path.isdir(COACD):
+        sys.path.insert(0, COACD)
+    if name in SCENES:
+        engine_name, preset = SCENES[name]
+        case = {"name": name, "intent": f"Select everything and Validate once, like an artist checking a whole scene ({engine_name}, preset {preset})",
                 "objects": sorted({o for c in cases.values() for o in c["objects"]}), "select": None,
-                "expect": [], "forbid": [], "artist_ok": [], "gap": "", "tools": ["validate"]}
+                "expect": [], "forbid": [], "artist_ok": [], "gap": "", "tools": ["validate"], "engine": engine_name, "preset": preset}
     else:
         case = cases[name]
     safe = _safe(name)
     work = os.path.join(OUT, "work", safe)
+    shutil.rmtree(work, ignore_errors=True)  # exports and bakes of an earlier run would read as this one's
     os.makedirs(work, exist_ok=True)
     result = {"case": name, "intent": case["intent"], "steps": []}
     result_path = os.path.join(OUT, "results", safe + ".json")
@@ -114,8 +167,13 @@ def in_blender(name):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     bpy.context.preferences.filepaths.save_version = 0
     bav.register()
+    with open(os.path.join(HERE, engine.PROJECT_CONFIG), encoding="utf-8") as f:
+        project = json.load(f)  # the scene's own, written by build_stress_scene.py
+    project.update({"export": {"path": "//exports/"}, "bake": {"path": "//bakes/"}})
+    for key, value in case.get("config", {}).items():
+        project[key] = {**project.get(key, {}), **value}
     with open(os.path.join(work, engine.PROJECT_CONFIG), "w", encoding="utf-8") as f:
-        json.dump({"transforms": {"check_location": False}, "export": {"path": "//exports/"}, "bake": {"path": "//bakes/"}}, f)
+        json.dump(project, f)
     t = time.perf_counter()
     with bpy.data.libraries.load(BLEND, link=False) as (src, dst):
         dst.objects = [n for n in case["objects"] if n in src.objects]
@@ -123,7 +181,8 @@ def in_blender(name):
     for obj in dst.objects:
         if obj is not None:
             scene.collection.objects.link(obj)
-    scene.asset_validator_engine = "unreal"
+    scene.asset_validator_engine = case.get("engine", "unreal")
+    scene.asset_validator_preset = case.get("preset", "NONE")
     bpy.ops.wm.save_as_mainfile(filepath=os.path.join(work, safe + ".blend"))
     result["load_seconds"] = round(time.perf_counter() - t, 2)
     config = engine.load_config()
@@ -136,12 +195,15 @@ def in_blender(name):
     tris = sum(_tris(o) for o in meshes)
     result["tris"] = tris
     tools = case["tools"]
+    every = ["validate", "export", "lods", "heatmap", "retopo", "subd_high", "bake", "clean", "unwrap", "prep", "texel", "trim", "flow",
+             "pivot", "fix_all", "show", "analysis", "waive", "steps", "bake_pairs", "collision", "decompose"]  # crash and hang last
     if tools == "auto":
-        tools = (["validate", "export", "lods", "retopo", "subd_high", "bake", "clean", "unwrap", "prep", "fix_all"] if tris <= 100_000 else
-                 ["validate", "export", "lods", "retopo", "clean", "fix_all"] if tris <= 600_000 else
-                 ["validate", "export", "lods", "fix_all"])
+        tools = (every if tris <= 100_000 else
+                 ["validate", "export", "lods", "heatmap", "retopo", "clean", "texel", "pivot", "fix_all", "waive", "steps", "collision"]
+                 if tris <= 600_000 else
+                 ["validate", "export", "lods", "fix_all", "heatmap", "waive", "collision"])  # the slowest last: a timeout keeps the rest
     elif tools == "all":
-        tools = ["validate", "export", "lods", "retopo", "subd_high", "bake", "clean", "unwrap", "prep", "fix_all"]
+        tools = every
     if os.environ.get("STRESS_TOOLS"):  # e.g. STRESS_TOOLS=validate,lods to look at one step
         tools = os.environ["STRESS_TOOLS"].split(",")
     result["tools"] = tools
@@ -195,6 +257,7 @@ def in_blender(name):
     # 1. Validate, with each check timed
     def validate():
         res, found = issues(selected)
+        base_found.update({o: found.get(o.name, {}) for o in selected})  # by object: Fix All renames them (SM_)
         timings = {}
         roles = {o: role(o, config) for o in meshes}
         for check in get_checks():
@@ -222,10 +285,6 @@ def in_blender(name):
 
     base_found = {}
 
-    def run_validate():
-        entry = validate()
-        base_found.update({o: d for o, d in issues(selected)[1].items()})
-        return entry
 
     def export(tag):
         def run():
@@ -237,17 +296,20 @@ def in_blender(name):
         return run
 
     def delta(objects, reference):
-        """Checks firing on the tool's output that didn't on its source: what the tool broke."""
-        _, found = issues(objects)
-        out = {}
+        """Checks firing on the tool's output that didn't on its source (what the tool broke) and the other way round."""
+        res, found = issues(objects)
+        fired = {c for o in objects for c in found.get(o.name, {})}
+        why = {(r.object_name, r.check_name): r.message[:200] for r in reversed(res) if r.severity.value in ("WARNING", "ERROR")}  # the first of each
+        out = {"gone": sorted(set(reference) - fired)} if objects else {}
         for o in objects:
             new = {c: s for c, s in found.get(o.name, {}).items() if c not in reference}
             out[o.name] = {"tris": _tris(o), "issues": found.get(o.name, {}), "introduced": new,
+                           "why": {c: why.get((o.name, c), "") for c in new},
                            "shape_keys": len(o.data.shape_keys.key_blocks) if o.type == "MESH" and o.data.shape_keys else 0}
         return out
 
     def source_issues(objects):
-        return {c for o in objects for c in base_found.get(o.name, {})}
+        return {c for o in objects for c in base_found.get(o, {})}
 
     def lods():
         from blender_asset_validator.operations.lod import lods_of
@@ -277,7 +339,9 @@ def in_blender(name):
         return {"return": op(bpy.ops.asset_validator.bake_normals),
                 "images": [i.name for i in bpy.data.images if i.name.endswith("_N")]}
 
-    def on_copies(operator, **kw):
+    def on_copies(label, operator, edit=None, **kw):
+        """operator on a copy of each asset mesh; edit = "FACE" or "EDGE" runs it in Edit Mode on what the mesh has
+        selected, or on everything if nothing is."""
         def run():
             copies = []
             for o in meshes:
@@ -290,17 +354,125 @@ def in_blender(name):
                 copies.append((o, c))
             if not copies:
                 return {"skipped": "no asset meshes"}
+            before = set(bpy.data.objects)
+            start = {c: _co(c) for _, c in copies}
             select([c for _, c in copies])
+            if edit:
+                chosen = any(e.select for _, c in copies for e in (c.data.polygons if edit == "FACE" else c.data.edges))
+                bpy.ops.object.mode_set(mode="EDIT")
+                bpy.ops.mesh.select_mode(type=edit)
+                if not chosen:
+                    bpy.ops.mesh.select_all(action="SELECT")
             ret = op(operator, **kw)
-            out = delta([c for _, c in copies], source_issues([o for o, _ in copies]))
+            if bpy.context.mode != "OBJECT":
+                bpy.ops.object.mode_set(mode="OBJECT")
+            reference = source_issues([o for o, _ in copies])
+            out = {"return": ret, "copies": delta([c for _, c in copies], reference)}
+            for _, c in copies:  # how far the tool moved the vertices, when it kept them
+                end = _co(c)
+                if len(end) == len(start[c]) and len(end):
+                    out["copies"][c.name]["moved_m"] = float(np.nanmax(np.linalg.norm(end - start[c], axis=1)))
+            made = [o for o in bpy.data.objects if o not in before and o.type == "MESH"]
+            if made:  # collision meshes: validated with their asset, whose checks read them
+                out["made"] = delta(made, reference)
             for o, c in copies:  # keep the result in the work file, out of the way
-                c.name = o.name[:48] + "_" + label_of(operator)
-                c.hide_set(True)
-            return {"return": ret, "copies": out}
+                c.name = o.name[:48] + "_" + label
+            for o in [c for _, c in copies] + made:
+                o.hide_set(True)
+            return out
         return run
 
-    def label_of(operator):
-        return {"clean_topology": "Clean", "auto_unwrap": "Unwrap", "hard_surface_prep": "Prep"}[operator.idname_py().split(".")[1]]
+    def collisions():
+        return {shape: on_copies(f"Col{shape.title()}", bpy.ops.asset_validator.generate_collision, shape=shape)()
+                for shape in ("HULL", "BOX", "CAPSULE", "SPHERE")}
+
+    def heatmaps():
+        from blender_asset_validator.operations.heatmap import METRICS, shown_colors
+        from blender_asset_validator.operations.lod import lods_of
+        out = {}
+        for metric in METRICS:
+            targets = [l for o in meshes for l in lods_of(o)] if metric == "LOD_ERROR" else meshes
+            if not targets:
+                out[metric] = {"skipped": "no LODs"}
+                continue
+            select(targets)
+            t = time.perf_counter()
+            ret = op(bpy.ops.asset_validator.show_heatmap, metric=metric)
+            out[metric] = {"return": ret, "seconds": round(time.perf_counter() - t, 2),
+                           "drawn": sum(shown_colors(o) is not None for o in targets), "of": len(targets)}
+        out["clear"] = op(bpy.ops.asset_validator.clear_heatmap)
+        return out
+
+    def validated_results():
+        from blender_asset_validator.core.state import get_results
+        select(selected)
+        bpy.ops.asset_validator.validate()
+        return get_results() or []
+
+    def show():
+        results = validated_results()
+        shown = []
+        for i, r in enumerate(results):
+            if r.select is not None and len(shown) < 40:
+                shown.append([r.object_name, r.check_name, op(bpy.ops.asset_validator.select_result, result_index=i)])
+        return {"shown": len(shown), "failed": [s for s in shown if s[2] != ["FINISHED"]]}
+
+    def analysis():
+        select(meshes)
+        return {kind: op(bpy.ops.asset_validator.mesh_analysis, analysis=kind)
+                for kind in ("THICKNESS", "INTERSECT", "DISTORT", "SHARP", "OVERHANG", "OFF")}
+
+    def waive():
+        from blender_asset_validator.core.waivers import apply_waivers
+        results = validated_results()
+        accepted, refused = 0, {}
+        for i, r in enumerate(results):
+            apply_waivers(results)  # an accepted warning's twins (same object and check) are accepted with it
+            if r.waived is not None or not r.object_name or r.severity.value not in ("WARNING", "ERROR"):
+                continue
+            ret = op(bpy.ops.asset_validator.waive_result, result_index=i, reason="stress: accepted")
+            if r.severity.value == "WARNING" and ret == ["FINISHED"]:
+                accepted += 1
+            elif r.severity.value == "WARNING" or ret == ["FINISHED"]:
+                refused[f"{r.object_name} {r.check_name} {r.severity.value}"] = ret
+        left = [f"{r.object_name} {r.check_name}" for r in engine.run_validation(config, selected)
+                if r.severity.value == "WARNING" and r.object_name and r.waived is None]
+        entry = {"accepted": accepted, "unexpected": refused, "left": left[:30]}
+        if refused or left:
+            entry["finding"] = f"{len(refused)} accept(s) went wrong, {len(left)} warning(s) still open"
+        return entry
+
+    def steps():
+        from blender_asset_validator.core.state import get_results
+        from blender_asset_validator.core.steps import STEPS
+        scene.asset_validator_guided = True
+        select(selected)
+        try:
+            per_step = {}
+            for i, (title, _, _) in enumerate(STEPS):
+                bpy.ops.asset_validator.go_to_step(index=i)
+                per_step[title] = sorted({r.check_name for r in get_results() or []})
+            bpy.ops.asset_validator.go_to_step(index=0)
+            walk = []
+            while True:
+                i = scene.asset_validator_step
+                walk.append([STEPS[i][0], op(bpy.ops.asset_validator.approve_step)])
+                if scene.asset_validator_step == i:  # blocked by errors, or the last
+                    break
+        finally:
+            scene.asset_validator_guided = False
+        final = set(per_step[STEPS[-1][0]])
+        outside = sorted(final - {c for title, found in per_step.items() if title != STEPS[-1][0] for c in found})
+        entry = {"per_step": per_step, "walk": walk, "reached": STEPS[scene.asset_validator_step][0]}
+        if outside:
+            entry["finding"] = f"{outside} fire only in the final check, in no step of their own"
+        return entry
+
+    def bake_pairs():
+        select(selected)
+        ret = op(bpy.ops.asset_validator.export_bake_pairs)
+        folder = os.path.join(work, "bakes")
+        return {"return": ret, "files": sorted(os.listdir(folder)) if os.path.isdir(folder) else []}
 
     def fix_all():
         select(selected)
@@ -311,24 +483,34 @@ def in_blender(name):
         remaining_fixable = [(r.object_name, r.check_name) for r in engine.run_validation(config, selected) if r.fix is not None]
         return {"return": ret, "after": after, "still_fixable": remaining_fixable[:50]}
 
+    ops = bpy.ops.asset_validator
     plan = {
-        "validate": run_validate, "export": export("as-is"), "lods": lods, "retopo": retopo, "subd_high": subd_high,
-        "bake": bake, "clean": on_copies(bpy.ops.asset_validator.clean_topology),
-        "unwrap": on_copies(bpy.ops.asset_validator.auto_unwrap),
-        "prep": on_copies(bpy.ops.asset_validator.hard_surface_prep, bevel=True),
-        "fix_all": fix_all,
+        "validate": validate, "export": export("as-is"), "lods": lods, "heatmap": heatmaps, "retopo": retopo,
+        "subd_high": subd_high, "bake": bake, "clean": on_copies("Clean", ops.clean_topology),
+        "unwrap": on_copies("Unwrap", ops.auto_unwrap), "prep": on_copies("Prep", ops.hard_surface_prep, bevel=True),
+        "texel": on_copies("Texel", ops.set_texel_density, density=512), "trim": on_copies("Trim", ops.map_to_trim, edit="FACE", strip=2),
+        "flow": on_copies("Flow", ops.set_flow, edit="EDGE"), "pivot": on_copies("Pivot", ops.set_pivot, where="BASE"),
+        "collision": collisions, "decompose": on_copies("Hulls", ops.decompose_collision),
+        "fix_all": fix_all, "show": show, "analysis": analysis, "waive": waive, "steps": steps, "bake_pairs": bake_pairs,
     }
     for tool in tools:
         if tool == "bake" and tris > 30_000:
             continue  # Cycles in -b: a big bake is minutes of CPU for little news
         step(tool, plan[tool])
-    if "fix_all" in tools:
-        step("export_after_fix", export("after Fix All"))
+        if tool == "fix_all":
+            step("export_after_fix", export("after Fix All"))
     t = time.perf_counter()
     bpy.ops.wm.save_mainfile()
     result["save_seconds"] = round(time.perf_counter() - t, 2)
     result["done"] = True
     flush()
+
+
+def _co(obj):
+    import numpy as np
+    co = np.empty(len(obj.data.vertices) * 3, np.float32)
+    obj.data.vertices.foreach_get("co", co)
+    return co.reshape(-1, 3)
 
 
 def _tris(obj, evaluated=False):
