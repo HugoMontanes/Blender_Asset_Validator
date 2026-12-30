@@ -132,11 +132,31 @@ def _thickened(points: np.ndarray) -> np.ndarray:
         return points
     _, _, axes = np.linalg.svd(points - points.mean(0), full_matrices=False)
     across = axes[-1]
-    depth = np.ptp(points @ across)
-    if depth >= _MIN_THICKNESS:
+    d = points @ across
+    if np.ptp(d) >= _MIN_THICKNESS:
         return points
-    offset = across * (_MIN_THICKNESS - depth) / 2
-    return np.vstack([points - offset, points + offset])
+    # Only the outline, laid on the mid plane: Blender's convex hull crashed on two layers of a 25k-vertex grid
+    rim = points - np.outer(d - (d.max() + d.min()) / 2, across)
+    rim = rim[_outline(rim @ axes[:2].T)]
+    offset = across * _MIN_THICKNESS / 2
+    return np.vstack([rim - offset, rim + offset])
+
+
+def _outline(uv: np.ndarray) -> list:
+    """Indices of the corners of the 2D points' convex outline (Andrew's monotone chain)."""
+    order = np.lexsort((uv[:, 1], uv[:, 0]))
+
+    def half(indices):
+        chain = []
+        for i in indices:
+            while len(chain) >= 2:
+                (ax, ay), (bx, by), (cx, cy) = uv[chain[-2]], uv[chain[-1]], uv[i]
+                if (bx - ax) * (cy - ay) - (by - ay) * (cx - ax) > 0:
+                    break
+                chain.pop()
+            chain.append(i)
+        return chain[:-1]
+    return half(order) + half(order[::-1])
 
 
 def _hull(points) -> bmesh.types.BMesh:

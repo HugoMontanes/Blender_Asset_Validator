@@ -190,6 +190,13 @@ try:
     thick = {s: np.ptp(co(generate_collision(tile, s, unreal))[:, 2]) for s in ("HULL", "BOX")}
     check("a flat asset's hull and box get 1 cm of thickness: a hull with no volume can't be cooked",
           all(abs(v - 0.01) < 1e-6 for v in thick.values()), str(thick))
+
+    def floor(bm):  # BudgetExact's grid: Blender's convex hull crashed on both thickened layers of it
+        bmesh.ops.create_grid(bm, x_segments=125, y_segments=200, size=1.0)
+        bmesh.ops.scale(bm, vec=(1.25, 2.0, 1.0), verts=bm.verts)
+    big = co(generate_collision(mk("Floor", floor), "HULL", unreal))
+    check("a 25k-vertex flat grid's hull: its 4 corners, 1 cm thick", len(big) == 8 and np.allclose(np.ptp(big, 0), (2.5, 4.0, 0.01)),
+          f"{len(big)} verts, {np.ptp(big, 0)}")
     empty = mk("Hollow", lambda bm: None)
     select_only(empty, tile)
     try:
