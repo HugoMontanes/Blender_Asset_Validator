@@ -177,6 +177,34 @@ try:
     check("godot: one glb with the asset and its (hidden) -colonly", set(names) == {"Crate", "Crate-colonly"}, f"{files} {names}")
     bpy.data.objects.remove(col)
 
+    # a skinned asset takes its (hidden) Armature along, or the engine gets a static mesh
+    rig = bpy.data.objects.new("Rig", bpy.data.armatures.new("Rig")); scene.collection.objects.link(rig)
+    bpy.context.view_layer.objects.active = rig
+    bpy.ops.object.mode_set(mode="EDIT")
+    bone = rig.data.edit_bones.new("Bone"); bone.head, bone.tail = (0, 0, -0.5), (0, 0, 0.5)
+    bpy.ops.object.mode_set(mode="OBJECT")
+    arm = mk("Arm"); unwrap(arm)
+    arm.vertex_groups.new(name="Bone").add(range(len(arm.data.vertices)), 1.0, "REPLACE")
+    arm.modifiers.new("Armature", "ARMATURE").object = rig
+    arm.parent = rig  # as Ctrl+P > With Empty Groups leaves it
+    rig.hide_set(True)
+    r, files = export(arm)
+    names = glb_nodes(os.path.join(exports, "Arm.glb")) if files == ["Arm.glb"] else []
+    check("godot: a skinned asset's glb has its Armature and bones", {"Arm", "Rig", "Bone"} <= set(names), f"{r} {files} {names}")
+    scene.asset_validator_engine = "unreal"
+    r, files = export(arm)
+    nodes = fbx_nodes(os.path.join(exports, "Arm.fbx")) if files == ["Arm.fbx"] else {}
+    check("unreal: a skinned asset's fbx has its Armature and bones", {"Arm", "Rig", "Bone"} <= set(nodes), f"{r} {files} {nodes}")
+    select(arm); AV.generate_lods()
+    r, files = export(arm)
+    nodes = fbx_nodes(os.path.join(exports, "Arm.fbx")) if files == ["Arm.fbx"] else {}
+    # Blender's FBX importer moves skinned meshes under their Armature: read the file, not an imported copy
+    check("unreal: a skinned asset's LODs in its LOD Group, its Armature written beside it",
+          nodes.get("Arm", ("",))[0] == "LodGroup" and all(nodes.get(f"Arm_LOD{i}", (None, None))[1] == "Arm" for i in range(4))
+          and nodes.get("Bone", (None, None))[1] == "Rig", f"{r} {files} {nodes}")
+    for o in [*lods_of(arm), arm, rig]:
+        bpy.data.objects.remove(o)
+
     # heatmaps
     scene.asset_validator_engine = "NONE"
     def warped_grid(bm):

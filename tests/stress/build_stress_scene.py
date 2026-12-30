@@ -710,10 +710,9 @@ def row_rigs_kits(row):
         for g in bad.vertex_groups:
             g.remove([v.index])
     bad.vertex_groups.new(name="Helper_old").add([v.index for v in bad.data.vertices], 0.2, "REPLACE")
-    no_rig = "The export writes the mesh alone: no Armature and no vertex groups in the FBX (an imported copy has neither)"
-    add_rigged(row, bad, "Skinned arm: 24 vertices with no weight, a group no bone has", expect=["skin_weights"], gap=no_rig)
+    add_rigged(row, bad, "Skinned arm: 24 vertices with no weight, a group no bone has", expect=["skin_weights"])
     many = skinned(from_bm("SkinnedTenInfluences", tube, smooth=True), chain("TenBonesRig", 10, 2.0, 10), lambda z: [0.1] * 10)
-    add_rigged(row, many, "Every vertex on 10 bones at 0.1: over Unreal's 8 influences", expect=["skin_weights"], gap=no_rig)
+    add_rigged(row, many, "Every vertex on 10 bones at 0.1: over Unreal's 8 influences", expect=["skin_weights"])
 
     morph = rock("MorphRock", 4)
     morph.shape_key_add(name="Basis")

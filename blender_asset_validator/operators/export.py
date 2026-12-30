@@ -209,8 +209,10 @@ def _export_objects(config, objects, name, export_dir):
     # Written from a temporary collection, not the selection: exporters skip hidden
     # selected objects, and collisions and LODs usually are hidden
     bundle = bpy.data.collections.new("_AssetValidator_export")
+    # A skinned mesh's Armature goes along: without it the engine gets a static mesh
+    rigs = dict.fromkeys(m.object for o in objects if o.type == "MESH" for m in o.modifiers if m.type == "ARMATURE" and m.object)
     try:
-        for obj in objects:
+        for obj in dict.fromkeys([*objects, *rigs]):
             bundle.objects.link(obj)
         if fmt == "gltf":
             bpy.ops.export_scene.gltf(
