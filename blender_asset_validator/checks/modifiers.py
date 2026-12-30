@@ -5,7 +5,7 @@ import bpy
 import numpy as np
 
 from ..core.mesh_utils import modifiers_off, read_array
-from ..core.registry import get_checks, register_check
+from ..core.registry import found as found_now, get_checks, register_check
 from ..core.result import CheckResult, Severity
 
 # The checks that read obj.data; polycount, ngons and shading already read what exports
@@ -29,7 +29,7 @@ def check_modifiers(objects: List[bpy.types.Object], config: dict) -> List[Check
             continue
         results += _open_mirrors(obj, stack)
         counts = any(m.type not in _COPIES for m in stack)
-        seen = {_key(r, counts) for r in _run(checks, obj, config)}
+        seen = {_key(r, counts) for r in _run(checks, obj, config, reuse=True)}
         # The evaluated object, not a baked copy: its data is the exported mesh, its material slots and name are
         # obj's, and no ID is made (each new ID rebuilds the scene graph). The modifiers stay off while it's read
         with modifiers_off(obj, _OWN):
@@ -70,8 +70,12 @@ def _open_mirrors(obj, stack) -> list:
     return results
 
 
-def _run(checks, obj, config) -> list:
-    return [r for c in checks for r in c([obj], config) if r.severity != Severity.INFO]
+def _run(checks, obj, config, reuse=False) -> list:
+    """reuse: what this validation's checks already found on obj, where they ran (a guided step may skip them)."""
+    def results(check):
+        key = (check.__name__, obj.session_uid)
+        return found_now[key] if reuse and key in found_now else check([obj], config)
+    return [r for c in checks for r in results(c) if r.severity != Severity.INFO]
 
 
 def _key(result: CheckResult, counts: bool) -> tuple:

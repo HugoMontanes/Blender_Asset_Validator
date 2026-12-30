@@ -9,7 +9,7 @@ import bpy
 import numpy as np
 
 from .mesh_utils import invalid_mesh, read_array, repair_mesh
-from .registry import get_checks
+from .registry import found, get_checks
 from .result import CheckResult, Severity
 from .roles import role
 from .state import set_results
@@ -137,23 +137,31 @@ def validation_steps(
 
     selected = [c for c in get_checks() if checks is None or c.__name__ in checks]
     last = time.perf_counter()
-    for number, check in enumerate(selected, 1):
-        targets = [obj for obj in objects if roles[obj] in check.roles]
-        for batch in [targets] if check.whole_set else ([obj] for obj in targets):
-            if not batch:
-                continue
-            if time.perf_counter() - last > _STATUS_EVERY:
-                yield f"check {number}/{len(selected)}, {check.__name__.removeprefix('check_')}: '{batch[0].name}'"
-                last = time.perf_counter()
-            try:
-                results.extend(check(batch, config))
-            except Exception as e:
-                results.append(CheckResult(
-                    severity=Severity.ERROR,
-                    message=f"Check '{check.__name__}' raised an exception"
-                            + (f" on '{batch[0].name}'" if len(batch) == 1 else "") + f": {e}",
-                    check_name=check.__name__,
-                ))
+    found.clear()
+    try:
+        for number, check in enumerate(selected, 1):
+            targets = [obj for obj in objects if roles[obj] in check.roles]
+            for batch in [targets] if check.whole_set else ([obj] for obj in targets):
+                if not batch:
+                    continue
+                if time.perf_counter() - last > _STATUS_EVERY:
+                    yield f"check {number}/{len(selected)}, {check.__name__.removeprefix('check_')}: '{batch[0].name}'"
+                    last = time.perf_counter()
+                try:
+                    batch_results = check(batch, config)
+                except Exception as e:
+                    results.append(CheckResult(
+                        severity=Severity.ERROR,
+                        message=f"Check '{check.__name__}' raised an exception"
+                                + (f" on '{batch[0].name}'" if len(batch) == 1 else "") + f": {e}",
+                        check_name=check.__name__,
+                    ))
+                    continue
+                if len(batch) == 1:
+                    found[check.__name__, batch[0].session_uid] = batch_results
+                results.extend(batch_results)
+    finally:  # Esc closes the generator: nothing found may outlive the validation that found it
+        found.clear()
 
     apply_waivers(results)
     return results
