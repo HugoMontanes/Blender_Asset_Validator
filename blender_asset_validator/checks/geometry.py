@@ -115,7 +115,7 @@ def check_micro_triangles(objects: List[bpy.types.Object], config: dict) -> List
     (screen size is of the asset's sphere); a triangle is taken facing the camera, the most it can cover."""
     results = []
     cfg, lod = config.get("geometry", {}), config.get("lod", {})
-    px, most = cfg.get("min_triangle_px", 4.0), cfg.get("max_micro_triangles", 0.1)
+    px, most, least = cfg.get("min_triangle_px", 4.0), cfg.get("max_micro_triangles", 0.1), cfg.get("min_micro_triangles", 1000)
     height, floor = lod.get("screen_height", 1080), lod.get("min_screen_size", 0.1)
     exported = lod.get("export_target", "none") != "none"  # else the engine gets the asset alone, at every size
     for obj in objects:
@@ -127,8 +127,8 @@ def check_micro_triangles(objects: List[bpy.types.Object], config: dict) -> List
         def micro(area, s):
             return area * (s * height / diagonal) ** 2 < px
 
-        def too_many(m):
-            return len(m) and m.mean() > most
+        def too_many(m):  # a share, and a count: a bevelled cube's 48 corner triangles are 44 % and cost nothing
+            return len(m) and m.mean() > most and m.sum() >= least
 
         # Nothing is shown smaller than lod.min_screen_size and micro only grows as it shrinks: most assets end here,
         # without measuring the LODs' strays

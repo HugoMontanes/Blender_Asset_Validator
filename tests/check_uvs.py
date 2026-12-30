@@ -344,7 +344,20 @@ check("set texel density: every island at 512 px/m", np.allclose(density, 512, r
 check("set texel density: packed inside 0-1 with the gap", (lo >= 0).all() and (hi <= 1).all()
       and not uv_checks.check_uv_layout([boxy], CFG)[1:], f"{msg}; {[x.message for x in uv_checks.check_uv_layout([boxy], CFG)]}")
 msg = uvs.set_texel_density(boxy, 4096, CFG)
-check("set texel density: says when it doesn't fit", "doesn't fit" in msg, msg)
+density = uvs.texel_density(uvs.uv_stats(boxy, boxy.data.uv_layers[0]), 2048)
+lo, hi = uvs.island_bounds(boxy.data, boxy.data.uv_layers[0], uvs.face_islands(boxy.data, boxy.data.uv_layers[0]))
+check("set texel density past what fits: every island lowered alike into 0-1, and the line says to what",
+      "doesn't fit" in msg and f"lowered to {density.mean():.0f} px/m" in msg and np.allclose(density, density.mean(), rtol=0.01)
+      and density.mean() < 4096 and (lo >= 0).all() and (hi <= 1).all(), f"{msg} {density}")
+trimmed = quads("TrimTD", [square(0.2, 0.52, 0.1), square(3.0, 3.0, 0.5), square(0.1, 0.1, 0.2)], bpy.data.materials.new("Wall_TrimTD"))
+for name in ("TileTD", "PlainTD"):
+    trimmed.data.materials.append(bpy.data.materials.new(name))
+trimmed.data.polygons[1].material_index, trimmed.data.polygons[2].material_index = 1, 2
+kept = uv_of(trimmed)[:8].copy()
+msg = uvs.set_texel_density(trimmed, 512, config(trim_sheets={"(?i)wall_trim": [[0.5, 0.7]]}, tiling_materials="^TileTD$"))
+density = uvs.texel_density(uvs.uv_stats(trimmed, trimmed.data.uv_layers[0]), 2048)
+check("set texel density: islands on a trim strip or a tiling material stay as they were; the rest is set and packed",
+      np.allclose(uv_of(trimmed)[:8], kept) and np.isclose(density[2], 512, rtol=0.01) and "packed in 0–1" in msg, f"{msg} {density}")
 far_uv = quads("FarUV", [square(500.0, 300.0, 40.0), square(-150.0, 0.5, 0.01), square(0.1, 0.1, 0.2)])  # junk / tiling coordinates
 msg = uvs.set_texel_density(far_uv, 512, CFG)
 density = uvs.texel_density(uvs.uv_stats(far_uv, far_uv.data.uv_layers[0]), 2048)

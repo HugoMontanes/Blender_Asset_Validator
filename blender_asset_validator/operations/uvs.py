@@ -18,6 +18,7 @@ _CROWDED = 64  # UV overlap test: triangles in one grid cell past which the grid
 _MAX_TRI_CELLS = 64  # UV overlap test: a triangle covering more grid cells is tested on its own, against its box
 _CROWDED_ROUNDS = 8  # rounds of pairs a crowded grid tests first: tiling UVs overlap close at hand
 _CUT_ROUNDS = 4
+_FIT_TRIES = 4  # Set Texel Density: packs lowering the density, until the islands fit in 0–1
 _MAX_GROWN = 5_000_000  # border pixels x gap disk the island gap check sorts at once: ~1 s, ~150 MB
 
 
@@ -375,15 +376,22 @@ def _editing(obj: bpy.types.Object, layer_index: int = 0):
         view_layer.objects.active = active
 
 
-def _pack(obj: bpy.types.Object, config: dict, scale: bool) -> None:
+def _pack(obj: bpy.types.Object, config: dict, scale: bool, hide=None) -> None:
+    """hide: faces Pack Islands leaves where they are."""
     cfg = config.get("uv", {})
     margin = cfg.get("min_island_gap_px", 8) / cfg.get("texture_size", 2048)
     # ADD: exact with scale=False. With scale=True the margin shrinks with the layout (dense layouts get
     # less than asked, and check_uv_layout says so); FRACTION would be exact but spun for 20+ s on a cube
     if scale:
         _even_density(obj)
-    with _editing(obj):
-        bpy.ops.uv.pack_islands(scale=scale, rotate=True, shape_method="CONCAVE", margin_method="ADD", margin=margin)
+    hidden = read_array(obj.data.polygons, "hide", dtype=bool)
+    if hide is not None:
+        obj.data.polygons.foreach_set("hide", hidden | hide)
+    try:
+        with _editing(obj):
+            bpy.ops.uv.pack_islands(scale=scale, rotate=True, shape_method="CONCAVE", margin_method="ADD", margin=margin)
+    finally:
+        obj.data.polygons.foreach_set("hide", hidden)
 
 
 def _even_density(obj: bpy.types.Object) -> None:
@@ -400,20 +408,50 @@ def _even_density(obj: bpy.types.Object) -> None:
     _scale_islands(mesh, layer, stats["island"], factor)
 
 
-def _scale_islands(mesh: bpy.types.Mesh, layer, island: np.ndarray, factor: np.ndarray) -> None:
-    """Every island scaled by its `factor` about its own centre, and moved there to (0.5, 0.5): float32 UVs
-    near 500 blur a shrunk island's area, and Pack Islands (closest UDIM) packs into the tile they sit on."""
+def _scale_islands(mesh: bpy.types.Mesh, layer, island: np.ndarray, factor: np.ndarray, keep=None) -> None:
+    """Every island but `keep` scaled by its `factor` about its own centre, and moved there to (0.5, 0.5): float32
+    UVs near 500 blur a shrunk island's area, and Pack Islands (closest UDIM) packs into the tile they sit on."""
     lo, hi = island_bounds(mesh, layer, island)
     corner_island = np.repeat(island, read_array(mesh.polygons, "loop_total", dtype=np.int64))
     uv = read_array(layer.data, "uv", 2, np.float64)
-    uv = 0.5 + (uv - ((lo + hi) / 2)[corner_island]) * factor[corner_island, None]
+    moved = 0.5 + (uv - ((lo + hi) / 2)[corner_island]) * factor[corner_island, None]
+    uv = moved if keep is None else np.where(keep[corner_island, None], uv, moved)
     layer.data.foreach_set("uv", uv.astype(np.float32).ravel())
     mesh.update()
 
 
+def island_kinds(obj: bpy.types.Object, island: np.ndarray, config: dict) -> tuple:
+    """Per island: on a tiling material (name matches uv.tiling_materials, or a trim sheet: its UVs repeat on
+    purpose, so neither 0–1 nor gaps apply), on a UDIM material (it only has to stay inside one tile), and
+    {island: strips} for the islands on a trim sheet (uv.trim_sheets)."""
+    slots = [slot.material for slot in obj.material_slots] or [None]
+    strips = [trim_strips(m, config) for m in slots]
+    kinds = [_material_kind(m, config.get("uv", {}).get("tiling_materials", ""), bool(s)) for m, s in zip(slots, strips)]
+    material = np.minimum(read_array(obj.data.polygons, "material_index", dtype=np.int64), len(kinds) - 1)
+    face_kind = np.array(kinds)[material]
+    count = int(island.max()) + 1
+    repeats, udim = np.zeros(count, bool), np.zeros(count, bool)
+    repeats[island[face_kind == "tiling"]] = True
+    udim[island[face_kind == "udim"]] = True
+    on_trim = np.flatnonzero(np.array([bool(s) for s in strips])[material])
+    trim_islands, first = np.unique(island[on_trim], return_index=True)  # an island on two trim materials: its first face's
+    return repeats, udim, {int(i): strips[material[on_trim[f]]] for i, f in zip(trim_islands, first)}
+
+
+def _material_kind(material, tiling: str, trim: bool = False) -> str:
+    if material is None:
+        return ""
+    if trim or (tiling and re.search(tiling, material.name)):
+        return "tiling"
+    nodes = material.node_tree.nodes if material.node_tree else []
+    if any(n.type == "TEX_IMAGE" and n.image and n.image.source == "TILED" for n in nodes):
+        return "udim"
+    return ""
+
+
 def set_texel_density(obj: bpy.types.Object, density: float, config: dict) -> str:
-    """Scales every island of UV0 to `density` px/m (at uv.texture_size) around its
-    own centre, then packs them without rescaling."""
+    """Scales every island of UV0 to `density` px/m (at uv.texture_size) and packs them without rescaling; if they
+    don't fit in 0–1, lowers them all alike until they do. Islands on a tiling or trim material stay where they are."""
     mesh = obj.data
     if not mesh.uv_layers or not mesh.polygons:
         return "no UVs"
@@ -421,15 +459,28 @@ def set_texel_density(obj: bpy.types.Object, density: float, config: dict) -> st
     layer = mesh.uv_layers[0]
     stats = uv_stats(obj, layer)
     island = stats["island"]
+    fixed = island_kinds(obj, island, config)[0]  # as check_uv_layout: they repeat, or sit on their strip, on purpose
+    if fixed.all():
+        return "every island is on a tiling or trim material: left as they are"
     with np.errstate(divide="ignore", invalid="ignore"):
         factor = density / texel_density(stats, size)
     factor[~np.isfinite(factor)] = 1.0  # collapsed islands and ones with no 3D area stay as they are
-    _scale_islands(mesh, layer, island, factor)
-    _pack(obj, config, scale=False)
-    lo, hi = island_bounds(mesh, mesh.uv_layers[0], island)  # Edit Mode rebuilt the layers: `layer` is stale
-    if (hi > 1 + 1e-4).any() or (lo < -1e-4).any():
-        return f"{density:g} px/m doesn't fit in one {size} px texture: use a bigger texture or a lower density"
-    return f"{density:g} px/m, packed in 0–1"
+    _scale_islands(mesh, layer, island, factor, keep=fixed)
+    reached = density
+    for tries in range(_FIT_TRIES, 0, -1):
+        _pack(obj, config, scale=False, hide=fixed[island])
+        lo, hi = island_bounds(mesh, mesh.uv_layers[0], island)  # Edit Mode rebuilt the layers: `layer` is stale
+        lo, hi = lo[~fixed].min(axis=0), hi[~fixed].max(axis=0)
+        if (hi <= 1 + 1e-4).all() and (lo >= -1e-4).all():
+            return f"{density:g} px/m, packed in 0–1" if reached == density else (
+                f"{density:g} px/m doesn't fit in one {size} px texture: lowered to {reached:.0f} px/m, packed in 0–1")
+        extent = (hi - lo).max()
+        if tries == 1 or not extent > 0:  # every free island collapsed to a point (or NaN): no shrink helps
+            break
+        shrink = min(0.98, 0.98 / extent)  # the margins don't shrink with the islands: a little more, and pack again
+        reached *= shrink
+        _scale_islands(mesh, mesh.uv_layers[0], island, np.full(len(fixed), shrink), keep=fixed)
+    return f"{density:g} px/m doesn't fit in one {size} px texture, nor {reached:.0f}: use a bigger texture or fewer islands"
 
 
 def generate_lightmap_uv(obj: bpy.types.Object, config: dict) -> str:

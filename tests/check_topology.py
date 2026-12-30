@@ -132,6 +132,14 @@ try:
     check("check: sliver flagged", stats(sliver)["slivers"] == 1)
     res = topo_check.check_topology([qs, uvs, grid], CFG)
     check("check: registered warnings", len(res) == 2 and all(r.check_name == "topology" for r in res), "; ".join(r.message for r in res))
+    from blender_asset_validator.operations import decimate
+    from blender_asset_validator.checks import modifiers as mod_check
+    bm = new_bm(); bmesh.ops.create_grid(bm, x_segments=41, y_segments=41, size=2.0)  # as the stress's BudgetOver: a
+    dec = obj_from_bm("Decimated", bm)  # mesh just over budget keeps its quads, and each collapse leaves a 6+ pole
+    note = decimate.fix_polycount(dec, {**CFG, "geometry": {**CFG["geometry"], "max_triangles": 3100}})
+    msgs = [r.message for r in mod_check.check_modifiers([dec], CFG)]
+    check("the polycount Fix's Decimate: its collapse poles are no edge-flow warning, as a generated LOD's",
+          note and not any("pole" in m for m in msgs), f"{note}; " + "; ".join(msgs))
 
     # 6. retopologize (QuadriFlow) on the cleaned 2-material sphere copy
     bm = new_bm(); bmesh.ops.create_uvsphere(bm, u_segments=64, v_segments=32, radius=1.0, calc_uvs=True)

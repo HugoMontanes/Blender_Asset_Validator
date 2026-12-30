@@ -73,7 +73,7 @@ try:
           and not notes(off, on="Off_LOD1"), messages(off))
     full = mesh("Full", patch(10), patch(2, size=0.001, at=2))  # 0.07 px² a tiny triangle even filling the screen
     mesh("Full_LOD1", patch(10), patch(2, size=0.001, at=2))
-    tight = dict(cfg, geometry=dict(cfg["geometry"], max_micro_triangles=0.01))
+    tight = dict(cfg, geometry=dict(cfg["geometry"], max_micro_triangles=0.01, min_micro_triangles=0))
     found = notes(full, tight, on="Full")
     check("an exact LOD1: the asset is still measured at 1, not 'any' (tiny triangles show even filling the screen)",
           len(found) == 1 and "at screen size 1.00" in found[0].message, messages(full, tight))
@@ -98,23 +98,26 @@ try:
     shown = mesh("Shown", patch(20))
     mesh("Shown_LOD1", patch(20))  # 1.3 mm² triangles: 7 px² at 0.1, 1.8 px² at 0.05
     check("the last LOD passes at lod.min_screen_size 0.1", not notes(shown), messages(shown))
-    low = dict(cfg, lod=dict(cfg["lod"], min_screen_size=0.05))
+    any_count = dict(cfg, geometry=dict(cfg["geometry"], min_micro_triangles=0))  # these grids have 800 triangles
+    low = dict(any_count, lod=dict(cfg["lod"], min_screen_size=0.05))
     found = notes(shown, low)
     check("... and is warned at 0.05", len(found) == 1 and found[0].object_name == "Shown_LOD1" and "at screen size 0.05" in found[0].message
           and "the smallest it's shown" in found[0].message, messages(shown, low))
 
     spread = mesh("Spread", patch(20), ([(10, 0, 0)], []))  # a stray vertex 10 m out: the asset's sphere is 10 m across
     mesh("Spread_LOD1", patch(20))  # the same grid (the 99th percentile ignores the stray vertex), 1.4 m across itself
-    found = notes(spread, on="Spread_LOD1")
+    found = notes(spread, any_count, on="Spread_LOD1")
     check("a LOD is sized by its asset's sphere, not its own (screen size is the asset's): warned",
-          len(found) == 1, messages(spread))
+          len(found) == 1, messages(spread, any_count))
 
     # 4: the share, and the selection
     mixed = mesh("Mixed", patch(10), patch(2, size=0.01, at=2))  # 200 coarse triangles and 8 tiny ones: 4 %
     check("4 % micro, under geometry.max_micro_triangles (10 %): nothing", not notes(mixed), messages(mixed))
-    strict = dict(cfg, geometry=dict(cfg["geometry"], max_micro_triangles=0.01))
+    few = dict(cfg, geometry=dict(cfg["geometry"], max_micro_triangles=0.01))
+    check("... past 1 %, but 8 is under geometry.min_micro_triangles (1,000): nothing", not notes(mixed, few), messages(mixed, few))
+    strict = dict(cfg, geometry=dict(cfg["geometry"], max_micro_triangles=0.01, min_micro_triangles=8))
     found = notes(mixed, strict)
-    check("... warned past 1 %", len(found) == 1 and "8 of its 208 triangles" in found[0].message, messages(mixed, strict))
+    check("... warned at 8", len(found) == 1 and "8 of its 208 triangles" in found[0].message, messages(mixed, strict))
     found[0].select()
     bpy.ops.object.mode_set(mode="OBJECT")
     picked = [p.index for p in mixed.data.polygons if p.select]

@@ -33,7 +33,11 @@ def check_topology(objects: List[bpy.types.Object], config: dict) -> List[CheckR
         bm.from_mesh(obj.data)
         stats = topology_stats(bm, max_valence, curve_angle, min_quality, hard_angle)
         bm.free()
-        if obj.get(LOD_MARKER):  # a generated LOD's poles come from the collapse: Retopologize would undo the LOD
+        # A generated LOD's poles come from the collapse, and so do those of the exported mesh (check_modifiers)
+        # of one with a Collapse Decimate, such as the polycount Fix's: Retopologize would undo the reduction
+        collapsed = obj.is_evaluated and any(m.type == "DECIMATE" and m.decimate_type == "COLLAPSE" and m.ratio < 1
+                                             and m.show_viewport for m in obj.modifiers)
+        if obj.get(LOD_MARKER) or collapsed:
             stats["high_poles"] = stats["curved_poles"] = 0
 
         problems = []
