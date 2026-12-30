@@ -1,0 +1,7 @@
+*.blend
+*.blend1
+StressTest_manifest.json
+asset_validator.json
+textures/
+_out/
+StressTest_check.txt

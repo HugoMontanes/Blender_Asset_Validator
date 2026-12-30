@@ -4,5 +4,14 @@
     "max_triangles": 500000,
     "allow_ngons": true,
     "check_uvs": true
+  },
+  "uv": {
+    "texture_size": 4096,
+    "texel_density": 1024,
+    "min_island_gap_px": 16
+  },
+  "materials": {
+    "max_texture_size": 8192,
+    "max_materials": 8
   }
 }
