@@ -171,6 +171,16 @@ def make_high(low: bpy.types.Object, config: dict, crease: float, levels: int) -
         high.data.attributes.remove(high.data.attributes["sharp_edge"])
     for modifier in [m for m in high.modifiers if m.type in ("TRIANGULATE", "WEIGHTED_NORMAL")] + auto_smooth_modifiers(high):
         high.modifiers.remove(modifier)  # the low's shading: the Subdivision smooths the high
+    # Level 1 turns each n-gon into n quads, each later level quarters them: ScanDirty's 7.9M peaked at 32 GB.
+    # Counted on the high's own modifiers (an Array multiplies the faces), before Subdivision makes them
+    cap = config.get("bake", {}).get("max_high_triangles", 4_000_000)
+    triangles = 2 * len(high.evaluated_get(bpy.context.evaluated_depsgraph_get()).data.loops) * 4 ** (levels - 1)
+    if triangles > cap:
+        mesh = high.data
+        bpy.data.objects.remove(high)
+        bpy.data.meshes.remove(mesh)
+        return (f"not made, level {levels} would make {triangles:,} triangles, past bake.max_high_triangles {cap:,} "
+                "(about 4 GB of memory per million): lower Levels, or decimate the low first")
     subdivision = high.modifiers.new("Subdivision", "SUBSURF")
     subdivision.levels = subdivision.render_levels = levels  # the bake reads render, ray_distances the viewport
     low_mesh, high_mesh = bake_mesh(low), bake_mesh(high)
