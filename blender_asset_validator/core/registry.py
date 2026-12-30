@@ -1,6 +1,9 @@
 from typing import Callable
 
 _CHECKS: dict[str, Callable] = {}
+# What each check found on each object in the validation running now, by (check name, session_uid); empty
+# outside one. check_modifiers reads it instead of rerunning the mesh checks on obj.data
+found: dict[tuple[str, int], list] = {}
 
 
 def register_check(func: Callable = None, *, roles=("asset", "lod"), whole_set=False):

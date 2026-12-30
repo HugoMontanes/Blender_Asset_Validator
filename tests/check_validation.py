@@ -242,6 +242,22 @@ thin = make_mesh("SliverShell", grid_and_sliver); unwrap_cube_uv(thin)
 thin.modifiers.new("Solidify", "SOLIDIFY").thickness = 0.0  # obj.data has 1 degenerate face, the export many more
 check("modifiers: a kind obj.data already has still counts when the modifier adds more",
       any("degenerate" in x.message for x in mod_res(thin)), str([x.message for x in mod_res(thin)]))
+from blender_asset_validator.core import registry
+key = next(k for k, c in registry._CHECKS.items() if c.__name__ == "check_degenerate_faces")
+real, calls = registry._CHECKS[key], []
+def counted(objects, config):
+    calls.append(1)
+    return real(objects, config)
+counted.__name__, counted.roles, counted.whole_set = real.__name__, real.roles, real.whole_set
+before = [x.message for x in mod_res(thin)]
+calls.clear()
+registry._CHECKS[key] = counted
+try:
+    after = [x.message for x in mod_res(thin)]
+finally:  # a raise here must not leave the later cases counting
+    registry._CHECKS[key] = real
+check("modifiers: obj.data's checks run once a validation (a 5M-tri mesh spent 130 s redoing them), the export once more",
+      len(calls) == 2 and after == before and not registry.found, f"{len(calls)} calls, {after} vs {before}")
 linked = make_mesh("ObjectMaterial", cube, mat=False); unwrap_cube_uv(linked)
 linked.data.materials.append(None)
 linked.material_slots[0].link, linked.material_slots[0].material = "OBJECT", bpy.data.materials.new("OnObject")

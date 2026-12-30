@@ -131,8 +131,10 @@ def in_blender(name):
     import io
     import shutil
     import traceback
-    # A hang shows up in the log as the stack it's stuck in (STRESS_DUMP seconds apart, default 300)
-    faulthandler.dump_traceback_later(int(os.environ.get("STRESS_DUMP", 300)), repeat=True)
+    # A hang shows up as the stack it's stuck in (STRESS_DUMP seconds apart, default 300), in a file of its own:
+    # the Store's launcher passes no stderr on
+    stacks = open(os.path.join(OUT, "logs", _safe(name) + ".stacks.txt"), "w")
+    faulthandler.dump_traceback_later(int(os.environ.get("STRESS_DUMP", 300)), repeat=True, file=stacks)
 
     import bpy
     import numpy as np
