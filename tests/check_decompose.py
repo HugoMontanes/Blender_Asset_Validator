@@ -145,7 +145,8 @@ try:
     import subprocess, time
     pid_file = os.path.join(OUT_DIR, "decompose_slow.pid")
     slow = os.path.join(OUT_DIR, "decompose_slow.py")
-    open(slow, "w").write(f"import os, time\nopen({pid_file!r}, 'w').write(str(os.getpid()))\ntime.sleep(60)\n")
+    open(slow, "w").write(f"import os, stat, time\nopen({pid_file!r}, 'w').write(f'{{os.getpid()}} {{stat.S_ISFIFO(os.fstat(0).st_mode)}}')\n"
+                          "time.sleep(60)\n")
     if os.path.exists(pid_file):
         os.remove(pid_file)
     col_ops._WORKER = slow
@@ -155,7 +156,8 @@ try:
         if os.path.exists(pid_file) and open(pid_file).read():
             break
         time.sleep(0.05)
-    pid = open(pid_file).read()
+    pid, piped = open(pid_file).read().split()
+    check("the worker's stdin is a pipe from Blender: it closing is how a worker learns Blender died", piped == "True", piped)
     steps.close()  # what Esc does
     col_ops._WORKER = real_worker
     def running(p):
@@ -171,6 +173,35 @@ try:
     result = run(unreal, flat, g)
     check("one asset failing doesn't stop the other", result == {"FINISHED"} and len(parts_of(g, unreal)) >= 2
           and not parts_of(flat, unreal), f"{result} {[p.name for p in parts_of(g, unreal)]}")
+
+    # Blender killed or crashed mid-Decompose: its worker stops instead of holding lib_coacd.dll for the next session
+    bm = bmesh.new(); bmesh.ops.create_icosphere(bm, subdivisions=6, radius=1.0)
+    rng = np.random.default_rng(0)
+    job = os.path.join(OUT_DIR, "decompose_orphan.npz")
+    np.savez(job, co=np.array([v.co[:] for v in bm.verts]) * (1 + 0.15 * rng.random((len(bm.verts), 1))),
+             tris=np.array([[v.index for v in f.verts] for f in bm.faces]), threshold=0.01, max_hulls=64)
+    bm.free()
+    if os.path.exists(job + ".out"):
+        os.remove(job + ".out")
+    parent = ("import os, subprocess, sys\n"
+              f"w = subprocess.Popen([sys.executable, '-I', '-X', 'utf8', {str(col_ops._WORKER)!r}, {site!r}, {job!r}, {job + '.out'!r}],"
+              " stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"
+              "print(w.pid, flush=True)\nos._exit(0)\n")  # dies the way a killed Blender does: the pipe left open
+    orphan = subprocess.run([sys.executable, "-I", "-c", parent], stdout=subprocess.PIPE, stdin=subprocess.DEVNULL).stdout.split()[0]
+    t = time.time()
+    while running(int(orphan)) and time.time() - t < 15:
+        time.sleep(0.25)
+    gone = not running(int(orphan)) and not os.path.exists(job + ".out")  # stopped, not finished
+    if not gone:
+        subprocess.run(["taskkill", "/F", "/PID", orphan.decode()], stdout=subprocess.DEVNULL)
+    check("its Blender gone, the CoACD worker stops (this job runs over 20 s)", gone, f"{time.time() - t:.1f}s")
+
+    solid = bpy.data.objects.new("Shells", bpy.data.meshes.new("Shells")); scene.collection.objects.link(solid)
+    bm = bmesh.new(); bmesh.ops.create_grid(bm, x_segments=4, y_segments=4, size=0.5); bm.to_mesh(solid.data); bm.free()
+    solid.modifiers.new("Solidify", "SOLIDIFY").thickness = 0.0
+    result = run(unreal, solid)
+    check("CoACD's C++ code failing on a mesh with no volume: a reason the artist can act on", "no volume" in str(result)
+          and "Generate Collision > Hull" in str(result) and not parts_of(solid, unreal), str(result))
 except SystemExit:
     pass
 except Exception:
