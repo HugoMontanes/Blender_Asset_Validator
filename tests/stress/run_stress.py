@@ -94,7 +94,7 @@ def verdict(result):
 
 def kill_blender(name):
     """The Store's launcher starts Blender apart from itself: a timeout kills the launcher and leaves Blender running."""
-    # ponytail: Windows only, and a CoACD worker the case started keeps running; kill those too if a run stalls on them
+    # ponytail: Windows only, the one platform the Store launcher detaches on (a CoACD worker stops once its Blender is gone)
     if sys.platform == "win32":
         tail = "cli.py*" if name == CLI_CASE else "case " + name.replace("'", "''")
         subprocess.run(["powershell", "-NoProfile", "-Command",

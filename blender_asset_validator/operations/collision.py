@@ -73,7 +73,8 @@ def decompose_steps(obj: bpy.types.Object, config: dict, site: str):
     try:
         np.savez(src, co=co, tris=tris, threshold=cfg.get("decompose_threshold", 0.05), max_hulls=cfg.get("max_hulls", 8))
         with open(log, "w") as err:
-            proc = subprocess.Popen([sys.executable, "-I", "-X", "utf8", str(_WORKER), site, src, dst], stdout=err, stderr=err,
+            proc = subprocess.Popen([sys.executable, "-I", "-X", "utf8", str(_WORKER), site, src, dst],
+                                    stdin=subprocess.PIPE, stdout=err, stderr=err,  # its stdin closing tells it Blender died
                                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         try:
             while proc.poll() is None:
@@ -82,6 +83,7 @@ def decompose_steps(obj: bpy.types.Object, config: dict, site: str):
             if proc.poll() is None:  # Esc: the generator is closed mid-run
                 proc.kill()
                 proc.wait()
+            proc.stdin.close()
         if proc.returncode or not os.path.exists(dst):
             with open(log, encoding="utf-8", errors="replace") as err:  # the worker runs with -X utf8
                 why = (err.read().strip().splitlines() or [f"exit code {proc.returncode}"])[-1]
