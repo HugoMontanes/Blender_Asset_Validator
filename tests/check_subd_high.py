@@ -234,6 +234,20 @@ try:
     check("a low with a 300-sided face: no high, the line says why, at once",
           "Ngon_high" not in bpy.data.objects and "more than 64 sides" in msg and elapsed < 1.0, f"{elapsed:.1f}s {msg}")
 
+    # The cap on the high's size (a 7.9M-triangle high peaked at 32 GB): Lined's level 2 makes exactly 192
+    capped = {**cfg, "bake": {**cfg.get("bake", {}), "max_high_triangles": 191}}
+    msg = bake.make_high(cube("Capped"), capped, 0.9, 2)
+    check("a high past bake.max_high_triangles: not made, the line says how big it would be",
+          "Capped_high" not in bpy.data.objects and "would make 192 triangles" in msg, msg)
+    capped["bake"]["max_high_triangles"] = 192
+    msg = bake.make_high(bpy.data.objects["Capped"], capped, 0.9, 2)
+    check("a high exactly at the cap is made", "Capped_high" in bpy.data.objects and "192 triangles" in msg, msg)
+    arrayed = cube("Arrayed")  # the high keeps the low's Array: 4 cubes, 768 triangles
+    arrayed.modifiers.new("Array", "ARRAY").count = 4
+    msg = bake.make_high(arrayed, capped, 0.9, 2)
+    check("the cap counts the faces the low's modifiers make", "Arrayed_high" not in bpy.data.objects
+          and "would make 768 triangles" in msg, msg)
+
     from blender_asset_validator.ui import panel
     check("AC-8: the button is among the tools of Shading & UVs",
           "asset_validator.make_high" in [op for row in panel._STEP_TOOLS[3] for op, _ in row])

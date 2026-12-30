@@ -119,6 +119,25 @@ def unpack_coacd():
         print(f"CoACD not unpacked ({e}): stop the leftover python.exe running decompose_worker.py")
 
 
+def _memory_gb():
+    """This process's private memory now and its peak commit so far (can exceed Task Manager's peak), in GB: which step grows the case. Windows only."""
+    if sys.platform != "win32":
+        return None
+    import ctypes
+    from ctypes import wintypes
+
+    class Counters(ctypes.Structure):
+        _fields_ = [("cb", wintypes.DWORD), ("faults", wintypes.DWORD)] + [(n, ctypes.c_size_t) for n in (
+            "peak_ws", "ws", "peak_paged", "paged", "peak_nonpaged", "nonpaged", "pagefile", "peak_pagefile", "private")]
+    kernel, psapi = ctypes.windll.kernel32, ctypes.windll.psapi
+    kernel.GetCurrentProcess.restype = wintypes.HANDLE  # a 64-bit pseudo-handle: as the default int it reads 0
+    psapi.GetProcessMemoryInfo.argtypes = [wintypes.HANDLE, ctypes.POINTER(Counters), wintypes.DWORD]
+    c = Counters(cb=ctypes.sizeof(Counters))
+    if not psapi.GetProcessMemoryInfo(kernel.GetCurrentProcess(), ctypes.byref(c), c.cb):
+        return None  # failed: zeros would read as a case using no memory
+    return {"now": round(c.private / 2**30, 2), "peak": round(c.peak_pagefile / 2**30, 2)}
+
+
 def _safe(name):
     return "".join(c if c.isalnum() or c in "_-" else "_" for c in name)[:80]
 
@@ -243,6 +262,7 @@ def in_blender(name):
             entry["ok"] = False
             entry["error"] = traceback.format_exc()[-3000:]
         entry["seconds"] = round(time.perf_counter() - t, 2)
+        entry["memory_gb"] = _memory_gb()
         entry["printed"] = out.getvalue()[-4000:]
         entry.pop("started")
         flush()
